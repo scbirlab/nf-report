@@ -7,7 +7,7 @@ process fetch_chembl_tox {
         mode: 'copy',
     )
     
-    errorStrategy { if ( "${chembl_db}" == 'placeholder' ) { sleep(Math.pow(2, task.attempt) * 200 as long); return 'retry' } else { return 'terminate' } }
+    errorStrategy { "${chembl_db}" == 'placeholder' ? 'retry' : 'terminate' }  // back-off is in the script, not the scheduler
     maxRetries 5
 
     input:
@@ -23,6 +23,7 @@ process fetch_chembl_tox {
     if ( "${chembl_db}" == 'placeholder' ) {
     """
     set -x
+    sleep \$(( ( ${task.attempt} - 1 ) * 10 ))  # back off between task retries
     # == config 
     SLEEP_TIME=0.3
 
@@ -109,6 +110,7 @@ process fetch_chembl_tox {
     tail -n+2 chembl_assays.tsv | cut -f"\$assay_id_col" | sort -u |split -l 20 - 'ids_'
     for id_file in ids_*
     do
+        [ -e "\$id_file" ] || continue
         sleep \$SLEEP_TIME
         ids=\$(tr \$'\\n' , < "\$id_file")
         query="assay_chembl_id__in=\${ids}"
@@ -142,6 +144,7 @@ process fetch_chembl_tox {
     tail -n+2 chembl_ic50.tsv | cut -f"\$mol_col" | sort -u | split -l 20 - 'mols_'
     for id_file in mols_*
     do
+        [ -e "\$id_file" ] || continue
         sleep \$SLEEP_TIME
         ids=\$(tr \$'\\n' , < "\$id_file")
         query="molecule_chembl_id__in=\${ids}"
