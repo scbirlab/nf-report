@@ -1,13 +1,14 @@
 """End-to-end check of the DIAMOND step and hit ranking with the real `diamond` binary.
 
 Builds a toy proteome and toy "ChEMBL target" sequences with known relationships, runs
-make_diamond_db -> diamond_blastp -> annotate_hit_ranks through Nextflow, and checks the output
-schema, the coordinate-based coverage and the ranks. Skipped if `diamond` or `nextflow` is not on PATH, unless REQUIRE_INTEGRATION_TESTS=1 (as in CI), when it fails.
+BuildDiamondDB -> Diamond -> RankHits through Nextflow, and checks the output
+schema, the coordinate-based coverage and the ranks. Skipped if `diamond`, `nextflow` or `carabiner` is not available, unless REQUIRE_INTEGRATION_TESTS=1 (as in CI), when it fails.
 
 Run with: pytest test/test_diamond_hits.py
 """
 
 import gzip
+import importlib.util
 import os
 import random
 import shutil
@@ -19,13 +20,17 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
-MISSING_TOOLS = shutil.which("diamond") is None or shutil.which("nextflow") is None
+MISSING_TOOLS = (
+    shutil.which("diamond") is None
+    or shutil.which("nextflow") is None
+    or importlib.util.find_spec("carabiner") is None  # rank-hits.py imports it
+)
 # In CI set REQUIRE_INTEGRATION_TESTS=1 so that missing tools fail the run instead of silently skipping
 REQUIRED = bool(os.environ.get("REQUIRE_INTEGRATION_TESTS"))
 
 pytestmark = pytest.mark.skipif(
     MISSING_TOOLS and not REQUIRED,
-    reason="needs diamond and nextflow on PATH (set REQUIRE_INTEGRATION_TESTS=1 to fail instead of skip)",
+    reason="needs diamond and nextflow on PATH, and carabiner installed (set REQUIRE_INTEGRATION_TESTS=1 to fail instead of skip)",
 )
 
 AMINO_ACIDS = "ACDEFGHIKLMNPQRSTVWY"
@@ -58,7 +63,7 @@ def write_fasta(path, records):
 @pytest.fixture(scope="module")
 def results(tmp_path_factory):
     if MISSING_TOOLS:
-        pytest.fail("REQUIRE_INTEGRATION_TESTS is set but diamond and/or nextflow is not on PATH")
+        pytest.fail("REQUIRE_INTEGRATION_TESTS is set but diamond, nextflow or carabiner is not available")
     work = tmp_path_factory.mktemp("diamond-hits")
     rng = random.Random(7)
     t1, t2, t3, t4 = (random_protein(rng, 300) for _ in range(4))
@@ -83,18 +88,23 @@ def results(tmp_path_factory):
         for acc, taxon in [("T1", 9606), ("T2", 9606), ("T3", 9606), ("T4", 9606), ("T5", 10090)]:
             f.write(f"{acc}\t{taxon}\tCHEMBL_{acc}\n")
 
+    # modules run ${projectDir}/bin/py/*.py, and projectDir is the folder of the main script
+    (work / "bin").symlink_to(ROOT / "bin")
     (work / "main.nf").write_text(f"""
 nextflow.enable.dsl = 2
-include {{ make_diamond_db; diamond_blastp }} from '{ROOT}/modules/diamond.nf'
-include {{ annotate_hit_ranks }} from '{ROOT}/modules/orthology.nf'
+include {{ BuildDiamondDB; Diamond }} from '{ROOT}/modules/diamond.nf'
+include {{ RankHits }} from '{ROOT}/modules/orthology.nf'
 
 workflow {{
-    make_diamond_db( Channel.of( tuple( "1", file("{work}/proteome.fasta") ) ) )
-    diamond_blastp(
-        make_diamond_db.out.map {{ v -> tuple( v[0], v[1], file("{work}/targets.fasta") ) }}
+    BuildDiamondDB( Channel.of( tuple( "1", file("{work}/proteome.fasta") ) ) )
+    Diamond(
+        BuildDiamondDB.out.map {{ v -> tuple( v[0], v[1], file("{work}/targets.fasta") ) }},
+        Channel.value( params.diamond_evalue ),
+        Channel.value( params.diamond_max_hits ),
     )
-    annotate_hit_ranks(
-        diamond_blastp.out.data.combine( Channel.fromPath("{work}/chembl_targets.tsv.gz") )
+    RankHits(
+        Diamond.out.data.combine( Channel.fromPath("{work}/chembl_targets.tsv.gz") ),
+        Channel.value( params.diamond_max_hits ),
     )
 }}
 """)
@@ -120,10 +130,10 @@ workflow {{
             f"--- .nextflow.log (tail)\n{log.read_text()[-3000:] if log.exists() else '(none)'}",
             pytrace=False,
         )
-    out = work / "out" / "blast-results"
+    out = work / "out" / "diamond"
     return (
-        pd.read_csv(out / "1-hits.tsv.gz", sep="\t"),
-        pd.read_csv(out / "1-hits-ranked.tsv.gz", sep="\t"),
+        pd.read_csv(out / "hits" / "1.hits.tsv.gz", sep="\t"),
+        pd.read_csv(out / "ranked" / "1.hits-ranked.tsv.gz", sep="\t"),
     )
 
 

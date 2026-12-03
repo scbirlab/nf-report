@@ -3,17 +3,7 @@
 import os
 import sys
 
-os.makedirs("mpl-tmp")
-os.environ["MPLCONFIGDIR"] = "mpl-tmp"
-
-from carabiner import print_err
-from carabiner.mpl import add_legend, figsaver, grid, scattergrid
-import pandas as pd
-import numpy as np
-from sklearn.mixture import GaussianMixture
-from scipy.signal import argrelextrema
-
-from scattergrid.defaults import HIST_VALUES, scattergrid_defaults, subsample
+from coverage_cutoff import find_coverage_nadir
 
 RBH_KEYS = [
     "target_taxon_id", 
@@ -23,50 +13,18 @@ RBH_KEYS = [
 ]
 
 
-def find_coverage_nadir(
-    coverage_values, 
-    resolution: int = 10_000
-):
+def main(full_table: str, rbh_table: str, fallback: float):
 
-    # Returns (density table, (cutoff, log-density at cutoff), method).
-    # method is "inferred" only if a real interior minimum of the fitted density exists;
-    # otherwise the configured fallback is used and labelled as such.
+    # matplotlib reads MPLCONFIGDIR when first imported, so set it up before importing any plotting code
+    os.makedirs("mpl-tmp", exist_ok=True)
+    os.environ["MPLCONFIGDIR"] = "mpl-tmp"
 
-    coverage_values = np.asarray(coverage_values, dtype=float)
-    coverage_values = coverage_values[np.isfinite(coverage_values)]
-    if coverage_values.shape[0] < 4 or np.ptp(coverage_values) == 0:
-        print_err("Too few or constant coverage values to fit a density; using fallback cutoff")
-        return None, (COVERAGE_CUTOFF_FALLBACK, np.nan), "fallback_insufficient_data"
-    
-    xs = np.linspace(
-        coverage_values.min(), coverage_values.max(), 
-        num=resolution,
-    )
-    gmm = GaussianMixture(
-        n_components=4, 
-        random_state=42,
-    ).fit(coverage_values.reshape(-1, 1))
-    logprob = gmm.score_samples(xs.reshape(-1, 1))
+    from carabiner import print_err
+    from carabiner.mpl import add_legend, figsaver, grid, scattergrid
+    import numpy as np
+    import pandas as pd
 
-    # minima on the log density (monotone in the density, but no underflow)
-    minima = argrelextrema(logprob, np.less)[0]
-    density = pd.DataFrame({
-        "cutoff": xs, 
-        "logprob": logprob,
-    })
-
-    if len(minima) == 0:
-        print_err("No local minimum in coverage density; using fallback cutoff")
-        return density, (COVERAGE_CUTOFF_FALLBACK, np.nan), "fallback_no_minimum"
-    
-    return density, (xs[minima[-1]], logprob[minima[-1]]), "inferred"
-
-
-if __name__ == "__main__":
-
-    FULL_TABLE = sys.argv[1]
-    RBH_TABLE = sys.argv[2]
-    COVERAGE_CUTOFF_FALLBACK = float(sys.argv[3])
+    from scattergrid.defaults import HIST_VALUES, scattergrid_defaults, subsample
 
     figsave = figsaver(
         output_dir="plots",
@@ -74,11 +32,14 @@ if __name__ == "__main__":
         dpi=600,
     )
 
-    df = pd.read_csv(FULL_TABLE, sep="\t")
+    df = pd.read_csv(full_table, sep="\t")
     print_err(f"{df['ortholog_taxon_id'].nunique()=}")
     print_err(f"{df.shape=}")
 
-    logprob, (COVERAGE_CUTOFF, cutoff_y), CUTOFF_METHOD = find_coverage_nadir(df["target_ortholog_coverage"].values)
+    logprob, (COVERAGE_CUTOFF, cutoff_y), CUTOFF_METHOD = find_coverage_nadir(
+        df["target_ortholog_coverage"].values, 
+        fallback=fallback,
+    )
     print_err(f"{COVERAGE_CUTOFF=} ({CUTOFF_METHOD})")
     
     with open("coverage-cutoff.txt", "w") as f:
@@ -144,7 +105,7 @@ if __name__ == "__main__":
 
 
     ## Plot smaller grid of interactions after RBH
-    df_rbh = pd.read_csv(RBH_TABLE, sep="\t")
+    df_rbh = pd.read_csv(rbh_table, sep="\t")
     rbh_sampled = subsample(
         df_rbh,
         1_000_000,
@@ -197,3 +158,8 @@ if __name__ == "__main__":
             .assign(retained_in_rbh=lambda x: x["retained_in_rbh"].fillna(False).astype(bool))
         ,
     )
+
+
+if __name__ == "__main__":
+
+    main(sys.argv[1], sys.argv[2], float(sys.argv[3]))

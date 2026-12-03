@@ -1,22 +1,21 @@
-    #!/usr/bin/env python
+#!/usr/bin/env python
 
 import os
 import sys
 
-os.makedirs("mpl-tmp")
-os.environ["MPLCONFIGDIR"] = "mpl-tmp"
 
-from carabiner import print_err
-from carabiner.mpl import figsaver, scattergrid
-import pandas as pd
-import numpy as np
+def main(table: str):
 
-from scattergrid.defaults import scattergrid_defaults, subsample
+    # matplotlib reads MPLCONFIGDIR when first imported, so set it up before importing any plotting code
+    os.makedirs("mpl-tmp", exist_ok=True)
+    os.environ["MPLCONFIGDIR"] = "mpl-tmp"
 
+    from carabiner import print_err
+    from carabiner.mpl import figsaver, scattergrid
+    import pandas as pd
 
-if __name__ == "__main__":
+    from scattergrid.defaults import scattergrid_defaults, subsample
 
-    TABLE = sys.argv[1]
 
     figsave = figsaver(
         output_dir="plots",
@@ -24,9 +23,9 @@ if __name__ == "__main__":
         dpi=600,
     )
 
-    df = pd.read_csv(TABLE, sep="\t")
-    print_err(f"{df['ortholog_taxon_id'].nunique()=}", file=sys.stderr)
-    print_err(f"{df.shape=}", file=sys.stderr)
+    df = pd.read_csv(table, sep="\t")
+    print_err(f"{df['ortholog_taxon_id'].nunique()=}")
+    print_err(f"{df.shape=}")
 
     df_sampled = subsample(
         df,
@@ -38,3 +37,8 @@ if __name__ == "__main__":
         **scattergrid_defaults,
     )
     figsave(fig, "alignment-metrics", df=df_sampled)
+
+
+if __name__ == "__main__":
+
+    main(sys.argv[1])

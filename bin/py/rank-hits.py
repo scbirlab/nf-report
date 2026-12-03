@@ -20,38 +20,35 @@ RANK_COLUMNS = [
 ]
 
 
-def _reverse_rank_uncertain(ranked: pd.DataFrame, score_col: str):
+def _reverse_rank_uncertain(ranked: pd.DataFrame, score: str):
     # A hit (t, o) has an uncertain reverse rank when some target t2 from the same source
     # species reached the hit limit without reporting o, and the weakest score t2 did report
     # is not below the score of (t, o): the unreported alignment of t2 to o might then
     # outrank or tie it. Targets that did not reach the limit are complete.
-
     uncertain = pd.Series(False, index=ranked.index, dtype="boolean")
     uncertain[ranked["target_taxon_id"].isna()] = pd.NA
     capped = ranked.loc[ranked["forward_hit_limit_reached"].fillna(False).astype(bool)]
     if capped.empty:
         return uncertain
-    
-    weakest_hits = (
+    weakest = (
         capped
-        .groupby(["target_taxon_id", "target_uniprot_id"])
-        [score_col]
+        .groupby(["target_taxon_id", "target_uniprot_id"])[score]
         .min()
         .reset_index()
-        .sort_values(score_col, ascending=False)
+        .sort_values(score, ascending=False)
     )
-    for taxon, cap_df in weakest_hits.groupby("target_taxon_id"):
-        in_taxon = ranked.query("target_taxon_id == @taxon and not target_taxon_id.isna()")
-        for _, group_df in in_taxon.groupby("ortholog_uniprot_id"):
+    for taxon, caps in weakest.groupby("target_taxon_id"):
+        cap_targets = caps["target_uniprot_id"].tolist()
+        cap_scores = caps[score].tolist()
+        in_taxon = ranked.loc[(ranked["target_taxon_id"] == taxon).fillna(False).astype(bool)]
+        for _, group in in_taxon.groupby("ortholog_uniprot_id"):
+            reporting = set(group["target_uniprot_id"])
             ceiling = next(
-                (
-                    s for t, s in cap_df["target_uniprot_id", score_col].itertuples(index=False) 
-                    if t not in group_df["target_uniprot_id"].unique()
-                ),
+                (s for t, s in zip(cap_targets, cap_scores) if t not in reporting),
                 None,
             )
             if ceiling is not None:
-                uncertain.loc[group.index] = (group[score_col] <= ceiling).values
+                uncertain.loc[group.index] = (group[score] <= ceiling).to_numpy()
     return uncertain
 
 
@@ -128,7 +125,7 @@ def rank_hits(
             on="target_uniprot_id", 
             how="left",
         )
-        .assign(target_taxon_id=lambda x: x["target_taxon_id"].astype(int))
+        .assign(target_taxon_id=lambda x: x["target_taxon_id"].astype("Int64"))  # nullable: hits can lack a taxon
     )
     n_untaxed = int(ranked["target_taxon_id"].isna().sum())
     if n_untaxed > 0:
@@ -139,11 +136,12 @@ def rank_hits(
     ranked = (
         ranked
         .assign(
-            reverse_target_rank=reverse[score].rank(method="min", ascending=False).astype(int),
+            reverse_target_rank=reverse[score].rank(method="min", ascending=False).astype("Int64"),
             reverse_relative_bit_score=ranked["bit_score"] / reverse["bit_score"].transform("max"),
             reverse_rank_uncertain=_reverse_rank_uncertain(ranked, score),
             is_best_hit=(ranked["forward_rank"] == 1).astype(bool),
-            is_restricted_rbh=lambda x: x["is_best_hit"] & (x["reverse_target_rank"] == 1),
+            # nullable: NA when this is a best hit whose reverse rank is unknown (no taxon)
+            is_restricted_rbh=lambda x: x["is_best_hit"].astype("boolean") & (x["reverse_target_rank"] == 1),
         )
     )
     return ranked[original_columns + RANK_COLUMNS]

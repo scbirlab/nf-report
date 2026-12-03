@@ -199,7 +199,7 @@ params {
 
 Outputs are saved in the `output` folder defined above. 
 
-### Hit tables (`blast-results/<organism>-hits-ranked.tsv.gz`)
+### Hit tables (`diamond/ranked/<organism>.hits-ranked.tsv.gz`)
 
 One row per (`target_uniprot_id`, `ortholog_uniprot_id`, `target_taxon_id`) within each organism's output: one best HSP per protein
 pair (DIAMOND's default), repeated once per source taxon when an accession maps to several taxa. The alignment columns repeat
