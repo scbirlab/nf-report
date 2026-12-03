@@ -33,382 +33,6 @@ process chembl_status {
 }
 
 
-process fetch_chembl_target_sequences {
-
-    tag "v${chembl_version}"
-    stageInMode 'link'
-
-    publishDir( 
-        "${params.outputs}/sequences", 
-        mode: 'copy',
-        saveAs: { "chembl_targets-v${chembl_version}.fasta.gz" }
-    )
-
-    input:
-    val chembl_url
-    val chembl_version
-
-    output:
-    tuple val( chembl_version ), path( "chembl_targets.fasta.gz" )
-
-    script:
-    """
-    curl -s "ftp://ftp.ebi.ac.uk/pub/databases/chembl/ChEMBLdb/releases/chembl_${chembl_version}/chembl_${chembl_version}.fa.gz" \
-    | zcat \
-    | sed 's/^> />/' \
-    | gzip --best \
-    > chembl_targets.fasta.gz
-    
-    """
-
-}
-
-
-process fetch_chembl_tox {
-
-    tag "v${chembl_version}:${chembl_url}:${cell_ids.join(',')}"
-
-    publishDir( 
-        "${params.outputs}/toxicity", 
-        mode: 'copy',
-    )
-    
-    errorStrategy { if ( "${chembl_db}" == 'placeholder' ) { sleep(Math.pow(2, task.attempt) * 200 as long); return 'retry' } else { return 'terminate' } }
-    maxRetries 5
-
-    input:
-    val chembl_url
-    val cell_ids
-    val chembl_version
-    path chembl_db
-
-    output:
-    path "chembl_tox.tsv.gz", emit: main
-
-    script:
-    if ( "${chembl_db}" == 'placeholder' ) {
-    """
-    set -x
-    # == config 
-    SLEEP_TIME=0.3
-
-    parse_assay () (
-        jq -r '.assays[] 
-        | [
-            .cell_chembl_id, 
-            .assay_cell_type, 
-            .assay_chembl_id, 
-            .assay_type
-        ] | @tsv'
-    )
-
-    parse_activity () (
-        jq -r '
-            .activities[] 
-            | [
-                .assay_chembl_id, 
-                .molecule_chembl_id,
-                .canonical_smiles,
-                .standard_type,
-                .standard_value,
-                .standard_units
-            ] | @tsv
-        '
-    )
-
-    parse_mechansisms () (
-        jq -r '
-            .mechanisms[] 
-            | [
-                .molecule_chembl_id, 
-                .target_chembl_id, 
-                .mechanism_of_action, 
-                .max_phase
-            ] | @tsv' 
-    )
-
-    get_col_number () (
-        head -n1 | tr \$'\\t' \$'\\n' | grep -nFw "\$1" | cut -d: -f1
-    )
-
-    # == Get all cell line assays
-    root_url="${chembl_url}/chembl/api/data/assay.json"
-
-    query="assay_cell_type__in=${cell_ids.join(',')}&assay_type__in=F,T&cell_chembl_id__isnull=False"
-    init_url="\${root_url}?\${query}&limit=0"
-
-    header=(cell_chembl_id cell_type assay_chembl_id assay_type)
-    
-    printf "\$(IFS=\$'\\t'; echo "\${header[*]}")\\n" \
-    > chembl_assays.tsv
-
-    curl -s "\${init_url}" > response.json
-
-    parse_assay < response.json >> chembl_assays.tsv
-    jq -r '.page_meta.next' < response.json > next_page.txt
-
-    while [ "\$(cat next_page.txt)" != "null" ]
-    do  
-        sleep \$SLEEP_TIME
-        curl -s  -A 'scbirlab-nf-report/0.4 (+https://scbirlab.org; contact: eachan.johnson@crick.ac.uk)' \
-            "${chembl_url}\$(cat next_page.txt)" > response.json
-        parse_assay < response.json >> chembl_assays.tsv
-        jq -r '.page_meta.next' < response.json > next_page.txt
-    done    
-
-    head -n1 chembl_assays.tsv \
-    | cat - <(tail -n+2 chembl_assays.tsv | sort -u | sort -k1 ) \
-    > chembl_assays-sorted.tsv \
-    && mv chembl_assays-sorted.tsv chembl_assays.tsv
-
-
-    # == Get all IC50 activities
-    root_url="${chembl_url}/chembl/api/data/activity.json"
-    base_query="standard_type__in=IC50,CC50&potential_duplicate=0&standard_value__gte=0&standard_units=nM"
-
-    header=(assay_chembl_id molecule_chembl_id molecule_smiles assay_measurement_type assay_standard_value assay_units)
-    
-    printf "\$(IFS=\$'\\t'; echo "\${header[*]}")\\n" \
-    > chembl_ic50.tsv
-    
-    assay_id_col=\$(get_col_number assay_chembl_id < chembl_assays.tsv)
-    tail -n+2 chembl_assays.tsv | cut -f"\$assay_id_col" | sort -u |split -l 20 - 'ids_'
-    for id_file in ids_*
-    do
-        sleep \$SLEEP_TIME
-        ids=\$(tr \$'\\n' , < "\$id_file")
-        query="assay_chembl_id__in=\${ids}"
-        init_url="\${root_url}?\${base_query}&\${query}&limit=0"
-
-        curl -s  -A 'scbirlab-nf-report/0.4 (+https://scbirlab.org; contact: eachan.johnson@crick.ac.uk)' \
-            "\${init_url}" > response.json
-
-        parse_activity < response.json >> chembl_ic50.tsv
-        jq -r '.page_meta.next' < response.json > next_page.txt
-
-        while [ "\$(cat next_page.txt)" != "null" ]
-        do  
-            sleep \$SLEEP_TIME
-            curl -s "${chembl_url}\$(cat next_page.txt)" > response.json
-            parse_activity < response.json >> chembl_ic50.tsv
-            jq -r '.page_meta.next' < response.json > next_page.txt
-        done    
-    done
-
-    # == Get all molecule targets
-    root_url="${chembl_url}/chembl/api/data/mechanism.json"
-    base_query="direct_interaction=1&molecular_mechanism=1&action_type__in=ANTAGONIST,INHIBITOR"
-
-    header=(molecule_chembl_id target_chembl_id molecule_mechanism moleculae_max_phase)
-    
-    printf "\$(IFS=\$'\\t'; echo "\${header[*]}")\\n" \
-    > targets.tsv
-    
-    mol_col=\$(get_col_number molecule_chembl_id < chembl_ic50.tsv)
-    tail -n+2 chembl_ic50.tsv | cut -f"\$mol_col" | sort -u | split -l 20 - 'mols_'
-    for id_file in mols_*
-    do
-        sleep \$SLEEP_TIME
-        ids=\$(tr \$'\\n' , < "\$id_file")
-        query="molecule_chembl_id__in=\${ids}"
-        init_url="\${root_url}?\${base_query}&\${query}&limit=0"
-
-        curl -s  -A 'scbirlab-nf-report/0.4 (+https://scbirlab.org; contact: eachan.johnson@crick.ac.uk)' \
-            "\${init_url}" > response.json
-
-        parse_mechansisms < response.json >> targets.tsv
-        jq -r '.page_meta.next' < response.json > next_page.txt
-        while [ "\$(cat next_page.txt)" != "null" ]
-        do  
-            sleep \$SLEEP_TIME
-            curl -s "${chembl_url}\$(cat next_page.txt)" > response.json
-            parse_mechansisms < response.json >> targets.tsv
-            jq -r '.page_meta.next' < response.json > next_page.txt
-        done  
-    done
-
-    # == Get all molecule-target human IC50 or Ki
-    parse_inhibition () (
-        jq -r '.activities[] | [
-            .molecule_chembl_id, 
-            .target_chembl_id,
-            .standard_type,
-            .standard_value,
-            .standard_units
-        ] | @tsv'
-    )
-    root_url="${chembl_url}/chembl/api/data/activity.json"
-    base_query="target_tax_id=9606&assay_type=B&standard_type__in=Ki,IC50&pchembl_value__gte=0&potential_duplicate=0&standard_units=nM"
-
-    header=(molecule_chembl_id target_chembl_id molecule_target_measurement molecule_target_inhibition_value molecule_target_inhibition_units)
-    
-    printf "\$(IFS=\$'\\t'; echo "\${header[*]}")\\n" \
-    > inhibition.tsv
-    
-    mol_col=\$(get_col_number molecule_chembl_id < targets.tsv)
-    target_col=\$(get_col_number target_chembl_id < targets.tsv)
-    tail -n+2 targets.tsv | while read target_line
-    do
-        sleep \$SLEEP_TIME
-        mol_id=\$(echo "\$target_line" | cut -f"\$mol_col")
-        target_id=\$(echo "\$target_line" | cut -f"\$target_col")
-        query="molecule_chembl_id=\${mol_id}&target_chembl_id=\${target_id}"
-        init_url="\${root_url}?\${base_query}&\${query}&limit=0"
-
-        curl -s "\${init_url}" > response.json
-
-        parse_inhibition < response.json >> inhibition.tsv
-        jq -r '.page_meta.next' < response.json > next_page.txt
-        while [ "\$(cat next_page.txt)" != "null" ]
-        do  
-            sleep \$SLEEP_TIME
-            curl -s -A 'scbirlab-nf-report/0.4 (+https://scbirlab.org; contact: eachan.johnson@crick.ac.uk)' \
-                "${chembl_url}\$(cat next_page.txt)" > response.json
-            parse_inhibition < response.json >> inhibition.tsv
-            jq -r '.page_meta.next' < response.json > next_page.txt
-        done  
-    done
-
-    python -c '
-    import pandas as pd
-
-    (
-        pd.merge(
-            pd.read_csv("chembl_assays.tsv", sep="\\t"),
-            pd.read_csv("chembl_ic50.tsv", sep="\\t"),
-        )
-        .merge(
-            pd.read_csv("targets.tsv", sep="\\t")
-        )
-        .merge(
-            pd.read_csv("inhibition.tsv", sep="\\t")
-        )
-        .drop_duplicates()
-        .to_csv("chembl_tox.tsv.gz", sep="\\t", index=False)
-    )
-    
-    '
-
-    """
-    }
-    else {
-        """
-        set -euo pipefail
-
-        echo "Using local ChEMBL SQLite DB: ${chembl_db}" >&2
-
-        # DuckDB + SQLite extension query to reproduce the same columns as the API
-        mkdir duckdb
-        duckdb << 'EOF'
-        SET home_directory='duckdb';
-        INSTALL sqlite;
-        LOAD sqlite;
-
-        ATTACH '${chembl_db}' AS chembl (TYPE sqlite, READ_ONLY);
-        USE chembl;
-
-        -- 1) All cell line assays matching the requested cell_ids
-        CREATE TEMP TABLE chembl_assays AS
-        SELECT DISTINCT
-            a.cell_id          AS cell_chembl_id,
-            a.assay_cell_type  AS cell_type,
-            a.chembl_id        AS assay_chembl_id,
-            a.assay_type       AS assay_type
-        FROM assays a
-        LEFT JOIN cell_dictionary cd
-            ON a.cell_id = cd.cell_id
-        WHERE
-            a.assay_cell_type IN (
-                ${cell_ids.collect { "'${it}'" }.join(',')}
-            )
-        AND a.assay_type IN ('F','T')
-        AND a.cell_id IS NOT NULL;
-
-        -- 2) All IC50/CC50 activities for those assays
-        CREATE TEMP TABLE chembl_ic50 AS
-        SELECT DISTINCT
-            a.chembl_id          AS assay_chembl_id,
-            md.chembl_id         AS molecule_chembl_id,
-            cs.canonical_smiles  AS molecule_smiles,
-            act.standard_type    AS assay_measurement_type,
-            act.standard_value   AS assay_standard_value,
-            act.standard_units   AS assay_units
-        FROM activities act
-        JOIN assays a               ON act.assay_id = a.assay_id
-        JOIN chembl_assays ca       ON a.chembl_id  = ca.assay_chembl_id
-        JOIN molecule_dictionary md ON act.molregno = md.molregno
-        LEFT JOIN compound_structures cs
-            ON act.molregno = cs.molregno
-        WHERE
-            act.standard_type IN ('IC50','CC50')
-            AND COALESCE(act.potential_duplicate, 0) = 0
-            AND act.standard_value >= 0
-            AND act.standard_units = 'nM';
-
-        -- 3) Mechanisms for molecules in those IC50 assays
-        CREATE TEMP TABLE tox_targets AS
-        SELECT DISTINCT
-            md.chembl_id             AS molecule_chembl_id,
-            td.chembl_id             AS target_chembl_id,
-            mech.mechanism_of_action AS molecule_mechanism,
-            di.max_phase_for_ind     AS molecule_max_phase
-        FROM drug_mechanism mech
-        JOIN molecule_dictionary md 
-            ON mech.molregno = md.molregno
-        JOIN drug_indication di 
-            ON mech.molregno = di.molregno
-        JOIN target_dictionary td
-            ON mech.tid = td.tid
-        JOIN chembl_ic50 ci
-            ON md.chembl_id = ci.molecule_chembl_id
-        WHERE
-            mech.direct_interaction = 1
-            AND mech.molecular_mechanism = 1
-            AND mech.action_type IN ('ANTAGONIST','INHIBITOR');
-
-        -- 4) Human (tax_id=9606) Ki / IC50 inhibition data for those molecule–target pairs
-        CREATE TEMP TABLE inhibition AS
-        SELECT DISTINCT
-            md.chembl_id       AS molecule_chembl_id,
-            t.chembl_id        AS target_chembl_id,
-            act.standard_type  AS molecule_target_measurement,
-            act.standard_value AS molecule_target_inhibition_value,
-            act.standard_units AS molecule_target_inhibition_units
-        FROM activities act
-        JOIN molecule_dictionary md 
-            ON act.molregno = md.molregno
-        JOIN assays a            
-            ON act.assay_id = a.assay_id
-        JOIN target_dictionary t 
-            ON a.tid = t.tid
-        JOIN tox_targets tg
-            ON md.chembl_id = tg.molecule_chembl_id
-            AND t.chembl_id = tg.target_chembl_id
-        WHERE
-            t.tax_id = 9606
-            AND a.assay_type = 'B'
-            AND act.standard_type IN ('Ki','IC50')
-            AND act.pchembl_value >= 0
-            AND COALESCE(act.potential_duplicate, 0) = 0
-            AND act.standard_units = 'nM';
-
-        COPY (
-            SELECT DISTINCT *
-            FROM chembl_assays
-            JOIN chembl_ic50 USING (assay_chembl_id)
-            JOIN tox_targets USING (molecule_chembl_id)
-            JOIN inhibition  USING (molecule_chembl_id, target_chembl_id)
-        ) TO 'chembl_tox.tsv' (HEADER, DELIMITER '\\t');
-        EOF
-
-        gzip --best chembl_tox.tsv
-
-        """
-    }
-
-}
-
-
 process fetch_chembl_targets {
 
     tag "v${chembl_version}:${chembl_url}"
@@ -430,10 +54,33 @@ process fetch_chembl_targets {
     script:
     if ( "${chembl_db}" == 'placeholder' ) {
         """
-        set -x
+        set -euxo pipefail
+
+        fetch_json() (
+            local url="\$1"
+            local tries=8
+            local delay=2
+            for i in \$(seq 1 \$tries)
+            do
+                if curl -sS --fail-with-body \
+                    -A 'scbirlab-nf-report/0.4 (+https://scbirlab.org; contact: eachan.johnson@crick.ac.uk)' \
+                    -H 'Accept: application/json' \
+                    -D headers.txt \
+                    -o response.json \
+                    --connect-timeout 10 --max-time 120 \
+                    "\$url"
+                then
+                    head -c1 response.json | grep -q '[\\{[]' && return 0
+                fi
+                echo "WARN: attempt \$i failed for \$url" >&2
+                sleep "\$((delay ** i))"
+            done
+            echo "ERROR: giving up on \$url" >&2
+            return 1
+        )
+
         parse_json () (
-            tr \$'\\t' '\\t' \
-            | jq -r '
+            jq -r '
                 .targets[]
                 | [
                     .tax_id, 
@@ -474,7 +121,7 @@ process fetch_chembl_targets {
                         // "NA"
                     ),
                     .target_chembl_id, 
-                    .target_components[0].accession, 
+                    (.target_components[0].accession // "NA"), 
                     .pref_name
                 ] 
                 | @tsv
@@ -482,26 +129,53 @@ process fetch_chembl_targets {
         )
 
         root_url="${chembl_url}/chembl/api/data/target.json"
-        query="" #"target_type=SINGLE%20PROTEIN"
+        query="target_type=SINGLE%20PROTEIN"
         init_url="\${root_url}?\${query}&limit=0"
         header=(target_taxon_id target_organism_name target_is_species_group target_gene_symbol target_ec_number target_go_process_id target_go_process_name target_chembl_id target_uniprot_id target_name)
         
         printf "\$(IFS=\$'\\t'; echo "\${header[*]}")\\n" \
         > chembl_targets.tsv
 
-        curl -s "\${init_url}" > response.json
+        # fetch_json writes response.json itself (-o) so a retry cannot append to a partial page,
+        # and fails the task if retries run out or the body is not JSON
+        check_page() {
+            # next must be present and either null or a non-empty string, so a malformed page
+            # cannot be mistaken for the last one
+            jq -e '
+                (.targets | type == "array")
+                and (.page_meta | type == "object")
+                and (.page_meta | has("next"))
+                and (.page_meta.next == null or ((.page_meta.next | type == "string") and (.page_meta.next | length > 0)))
+            ' response.json > /dev/null \
+            || { echo "ERROR: unexpected ChEMBL target page" >&2; return 1; }
+        }
 
+        fetch_json "\${init_url}"
+        check_page
+        expected_total=\$(jq -r '.page_meta.total_count // empty' response.json)
         parse_json < response.json >> chembl_targets.tsv
-        jq -r '.page_meta.next' < response.json > next_page.txt
+        jq -r '.page_meta.next // "null"' < response.json > next_page.txt
 
         while [ "\$(cat next_page.txt)" != "null" ]
         do  
+            [ -s next_page.txt ] || { echo "ERROR: empty next page URL" >&2; exit 1; }
             sleep 0.3
-            curl -s -A 'scbirlab-nf-report/0.4 (+https://scbirlab.org; contact: eachan.johnson@crick.ac.uk)' \
-                "${chembl_url}\$(cat next_page.txt)" > response.json
+            fetch_json "${chembl_url}\$(cat next_page.txt)"
+            check_page
             parse_json < response.json >> chembl_targets.tsv
-            jq -r '.page_meta.next' < response.json > next_page.txt
+            jq -r '.page_meta.next // "null"' < response.json > next_page.txt
         done    
+
+        # completeness: one row per target, as many as ChEMBL says there are
+        if [ -n "\$expected_total" ]
+        then
+            n_rows=\$(( \$(wc -l < chembl_targets.tsv) - 1 ))
+            if [ "\$n_rows" -ne "\$expected_total" ]
+            then
+                echo "ERROR: retrieved \$n_rows targets but ChEMBL reports \$expected_total" >&2
+                exit 1
+            fi
+        fi
 
         head -n1 chembl_targets.tsv \
         | cat - <(tail -n+2 chembl_targets.tsv | sort -u | sort -k1 ) \
@@ -738,10 +412,8 @@ process fetch_chembl_inhibitors {
 
     tag "v${chembl_version}:${target_ids[0]}...${target_ids[-1]}: pChEMBL ≥ ${min_pchembl}"
     stageInMode 'link'
-    // maxForks 2
     
-    errorStrategy { if ( "${chembl_db}" == 'placeholder' ) { sleep(Math.pow(2, task.attempt) * 200 as long); return 'retry' } else { return 'terminate' } }
-    // errorStrategy { sleep(Math.pow(2, task.attempt) * 200 as long); return 'retry' }
+    errorStrategy { "${chembl_db}" == 'placeholder' ? 'retry' : 'terminate' }  // back-off is in the script, not the scheduler
     maxRetries 5
 
     publishDir( 
@@ -764,6 +436,7 @@ process fetch_chembl_inhibitors {
     if ( "${chembl_db}" == 'placeholder' ) {
         """
         set -euox pipefail
+        sleep \$(( ( ${task.attempt} - 1 ) * 10 ))  # back off between task retries
 
         fetch_json() (
             local url="\$1"
@@ -794,7 +467,7 @@ process fetch_chembl_inhibitors {
                     .assay_chembl_id, 
                     .assay_type,
                     .target_chembl_id,
-                    .confidence_score,
+                    .confidence_score
                 ] | @tsv
             '
         )
@@ -806,9 +479,11 @@ process fetch_chembl_inhibitors {
                     .target_organism, 
                     .target_chembl_id, 
                     .target_pref_name, 
+                    .assay_chembl_id, 
                     .molecule_chembl_id, 
                     .molecule_pref_name, 
-                    .canonical_smiles
+                    .canonical_smiles,
+                    .pchembl_value
                 ] | @tsv' \
             | sort -u
         )
@@ -849,7 +524,7 @@ process fetch_chembl_inhibitors {
         root_url="${chembl_url}/chembl/api/data/activity.json"
         base_query="pchembl_value__gte=${min_pchembl}&potential_duplicate=0"
 
-        header=(target_taxon_id target_organism target_chembl_id target_name molecule_chembl_id molecule_name molecule_smiles)
+        header=(target_taxon_id target_organism_name target_chembl_id target_name assay_chembl_id molecule_chembl_id molecule_name molecule_smiles molecule_target_pchembl)
         
         printf "\$(IFS=\$'\\t'; echo "\${header[*]}")\\n" \
         > chembl_ic50.tsv
@@ -858,6 +533,7 @@ process fetch_chembl_inhibitors {
         tail -n+2 chembl_assays.tsv | cut -f"\$assay_id_col" | sort -u |split -l 20 - 'ids_'
         for id_file in ids_*
         do
+            [ -e "\$id_file" ] || continue
             ids=\$(tr \$'\\n' , < "\$id_file")
             query="assay_chembl_id__in=\${ids}"
             init_url="\${root_url}?\${base_query}&\${query}&limit=0"
@@ -881,6 +557,7 @@ process fetch_chembl_inhibitors {
             pd.merge(
                 pd.read_csv("chembl_assays.tsv", sep="\\t"),
                 pd.read_csv("chembl_ic50.tsv", sep="\\t"),
+                on=["assay_chembl_id", "target_chembl_id"],
             )
             .drop_duplicates()
             .to_csv("inhibitors.tsv.gz", sep="\\t", index=False)
@@ -924,7 +601,8 @@ process fetch_chembl_inhibitors {
             JOIN molecule_dictionary   AS md  ON act.molregno  = md.molregno
             LEFT JOIN compound_structures AS cs ON md.molregno = cs.molregno
             WHERE
-                    a.confidence_score >= 6
+                    a.assay_type IN ('F','B')
+                AND a.confidence_score >= 6
                 AND act.pchembl_value  >= ${min_pchembl}
                 AND COALESCE(act.potential_duplicate, 0) = 0
                 AND t.chembl_id IN (${target_ids.collect { "'${it}'" }.join(',')})
@@ -944,20 +622,11 @@ process fetch_chembl_inhibitors {
 
 process fetch_chembl_compound_mechanisms {
 
-    // tag "v${chembl_version}:${target_ids[0]}...${target_ids[-1]}"
     tag "v${chembl_version}"
     stageInMode 'link'
-    // maxForks 2
     
-    errorStrategy { if ( "${chembl_db}" == 'placeholder' ) { sleep(Math.pow(2, task.attempt) * 200 as long); return 'retry' } else { return 'terminate' } }
-    // errorStrategy { sleep(Math.pow(2, task.attempt) * 200 as long); return 'retry' }
+    errorStrategy { "${chembl_db}" == 'placeholder' ? 'retry' : 'terminate' }  // back-off is in the script, not the scheduler
     maxRetries 5
-
-    // publishDir( 
-    //     "${params.outputs}/mechanism/by-target",
-    //     mode: 'copy',
-    //     saveAs: { "${target_ids[0]}-${target_ids[-1]}.${it}" },
-    // )
 
     publishDir( 
         "${params.outputs}/mechanism",
@@ -966,19 +635,19 @@ process fetch_chembl_compound_mechanisms {
     )
     
     input:
-    // val target_ids  // currently ignored
     val chembl_url
     val chembl_version
     path chembl_db
 
     output:
-    // tuple val( target_ids ), path( "compounds.tsv.gz" )
     path "compounds.tsv.gz"
 
     script:
     if ( "${chembl_db}" == 'placeholder' ) {
         """
         set -euox pipefail
+        sleep \$(( ( ${task.attempt} - 1 ) * 10 ))  # back off between task retries
+        SLEEP_TIME=0.3  # seconds between paged API requests
         UA='scbirlab-nf-report/0.4 (+https://scbirlab.org; contact: eachan.johnson@crick.ac.uk)'
 
         fetch_json() (
@@ -1011,7 +680,7 @@ process fetch_chembl_compound_mechanisms {
                     .molecule_chembl_id,
                     .action_type,
                     .mechanism_of_action,
-                    .max_phase,
+                    .max_phase
                 ] | @tsv' \
             | sort -u
         )
@@ -1076,25 +745,32 @@ process fetch_chembl_compound_mechanisms {
                 .molecule_chembl_id,
                 .pref_name,
                 .molecule_structures.standard_inchi_key,
-                .molecule_structures.smiles,
+                .molecule_structures.canonical_smiles
             ] | @tsv'
         )
         root_mol_url="\${chembl_url}/chembl/api/data/molecule.json"
 
         printf "molecule_chembl_id\\tmolecule_name\\tmolecule_inchikey\\tmolecule_smiles\\n" > mol.tsv
 
-        form_ids=\$(tail -n+2 forms.tsv | cut -f2 | sort -u | paste -s -d,)
-        fetch_json "\${root_mol_url}?molecule_chembl_id__in=\${form_ids}&limit=1000"
-        parse_mol < response.json >> mol.tsv
-        jq -r '.page_meta.next' < response.json > next_page.txt
-        np=\$(cat next_page.txt)
-        while [ "\$np" != "null" ]
+        # batch the form IDs so the request URL stays short, however many there are
+        tail -n+2 forms.tsv | cut -f2 | sort -u | split -l 50 - 'form_ids_'
+        for form_file in form_ids_*
         do
+            [ -e "\$form_file" ] || continue
+            form_ids=\$(paste -s -d, "\$form_file")
             sleep \$SLEEP_TIME
-            fetch_json "${chembl_url}\${np}"
+            fetch_json "\${root_mol_url}?molecule_chembl_id__in=\${form_ids}&limit=1000"
             parse_mol < response.json >> mol.tsv
             jq -r '.page_meta.next' < response.json > next_page.txt
             np=\$(cat next_page.txt)
+            while [ "\$np" != "null" ]
+            do
+                sleep \$SLEEP_TIME
+                fetch_json "${chembl_url}\${np}"
+                parse_mol < response.json >> mol.tsv
+                jq -r '.page_meta.next' < response.json > next_page.txt
+                np=\$(cat next_page.txt)
+            done
         done
         
         python -c '
@@ -1343,7 +1019,7 @@ process fetch_vendors {
     tag "${chembl_id[0]}...${chembl_id[-1]}"
     stageInMode 'link'
 
-    errorStrategy { sleep(Math.pow(2, task.attempt) * 200 as long); return 'retry' }
+    errorStrategy 'retry'
     maxRetries 5
     
     input:
@@ -1356,6 +1032,7 @@ process fetch_vendors {
 
     """
     set -eux
+    sleep \$(( ( ${task.attempt} - 1 ) * 10 ))  # back off between task retries
 
     curl_with_retry () (
         local key="\$1"

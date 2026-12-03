@@ -1,3 +1,5 @@
+include { rbh_py } from './snippets.nf'
+
 process stack_tables {
 
     tag "${id} -> ${directory}/${id}.${filename}.gz"
@@ -57,53 +59,6 @@ process stack_tables {
 }
 
 
-process subset_table {
-
-    tag "${id}:${column} -> ${directory}/${id}.${filename}.gz"
-    label 'big_mem'
-    stageInMode 'link'
-
-    publishDir( 
-        "${params.outputs}/${directory}", 
-        mode: 'copy',
-        saveAs: { (directory && filename) ? "${id}.${filename}.gz" : null },
-    )
-
-
-    input:
-    tuple val( id ), path( tables, stageAs: 'table-?????/*' )
-    val column
-    val directory
-    val filename
-
-    output:
-    tuple val( id ), path( 'subset.tsv.gz' )
-
-    script:
-    """
-    #!/usr/bin/env python
-
-    from functools import partial
-    from glob import glob
-
-    import pandas as pd        
-
-    (
-        pd.concat(
-            map(
-                partial(pd.read_csv, sep="\\t"),
-                glob("table-*/*"),
-            ),
-            axis=0,
-        )
-        .query("${column} == '${id}'")
-        .to_csv("subset.tsv.gz", sep="\\t", index=False)
-    )
-    
-    """
-}
-
-
 process merge_tables {
 
     tag "${id}|${how} -> ${directory}/${id}.${filename}.gz"
@@ -141,39 +96,6 @@ process merge_tables {
         .drop_duplicates()
         .to_csv("merged.tsv.gz", sep="\\t", index=False)
     )
-
-    """
-}
-
-
-process split_csv {
-
-    tag "${id}:${table}"
-
-    // errorStrategy 'retry'  // sometimes container fails to load
-    // maxRetries 2
-
-    // publishDir( 
-    //     "${params.outputs}/${directory}", 
-    //     mode: 'copy',
-    //     saveAs: { (directory && filename) ? "${id}.${filename}" : null },
-    //     // enabled: { directory && filename },
-    // )
-
-    input:
-    tuple val( id ), path( table )
-    val chunksize
-
-    output:
-    tuple val( id ), path( 'chunk-*.tsv.gz' )
-
-    script:
-    """
-    #!/usr/bin/env python
-
-    import pandas as pd
-    for i, chunk in enumerate(pd.read_csv("${table1}", sep="\\t", chunksize=${chunksize})):
-        chunk.to_csv(f"chunk-{i}.tsv.gz", sep="\\t", index=False)   
 
     """
 }
@@ -226,24 +148,6 @@ process merge_tox_gnomad {
 }
 
 
-process concat_files {
-
-    tag "${id}"
-
-    input:
-    tuple val( id ), path( '*.txt' )
-
-    output:
-    tuple val( id ), path( 'concat.txt' )
-
-    script:
-    """
-    cat *.txt > concat.txt
-    
-    """
-}
-
-
 process filter_target_list {
 
     tag "${id}: LOEUF ≤ ${min_loeuf}, ID > ${min_identity}"
@@ -270,9 +174,10 @@ process filter_target_list {
     with open("${min_coverage}", "r") as f:
         COVERAGE_CUTOFF = float(f.readlines()[0])
 
+    ${rbh_py()}
+
     mammalia = "Mammalia"
     df = pd.read_csv("${table}", sep="\\t")
-    print(df.head())
 
     potentially_toxic_targets = set(
         df
@@ -295,11 +200,7 @@ process filter_target_list {
             ),
             ortholog_taxon_id="${id}",
         )
-        .sort_values("bit_score")
-        .groupby(["target_taxon_id", "target_uniprot_id", "ortholog_taxon_id"])
-        .tail(1)
-        .groupby(["target_taxon_id", "ortholog_taxon_id", "ortholog_uniprot_id"])
-        .tail(1)
+        .pipe(best_reciprocal_hits)
         .drop_duplicates()
         .query(
             "(target_taxon_id == 9606 or target_taxon_l2 != @mammalia) "
@@ -341,66 +242,66 @@ process make_rbh_matrix {
     from scipy.stats import entropy
 
 
+    def _normalise(x, axis):
+        # Returns proportions along `axis`, and a mask of slices where the statistic is defined:
+        # at least two entries and a positive total. Undefined slices are reported as NaN.
+        x = np.asarray(x, dtype=float)
+        total = x.sum(axis=axis, keepdims=True)
+        defined = (total > 0) & np.isfinite(total) & (x.shape[axis] > 1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            p = np.where(defined, x / np.where(defined, total, 1.), 0.)
+        return p, defined
+
+
     def _entropy(x, axis=0, unnorm=False):
         axis_kwargs = {"axis": axis, "keepdims": True}
-        x = np.asarray(x)
-        x = x / x.sum(**axis_kwargs)
-        H =  entropy(x, **axis_kwargs)
-        return H / np.log2(x.shape[axis]) if not unnorm else H
+        p, defined = _normalise(x, axis)
+        H = entropy(p, **axis_kwargs)  # nats
+        if not unnorm and p.shape[axis] > 1:
+            H = H / np.log(p.shape[axis])  # normalise by the maximum, ln(n)
+        return np.where(defined, H, np.nan)
 
 
     def sparsity_index(x, axis=0):
         axis_kwargs = {"axis": axis, "keepdims": True}
-        x = np.asarray(x)
-        x = x / x.sum(**axis_kwargs)
-        n = x.shape[axis]
+        p, defined = _normalise(x, axis)
+        n = p.shape[axis]
         sqrt_n = np.sqrt(n)
-        return (
-            sqrt_n - np.linalg.norm(x, 1, **axis_kwargs) 
-            / np.linalg.norm(x, 2, **axis_kwargs)
-        ) / (sqrt_n - 1.)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            index = (
+                sqrt_n - np.linalg.norm(p, 1, **axis_kwargs) 
+                / np.linalg.norm(p, 2, **axis_kwargs)
+            ) / (sqrt_n - 1.)
+        return np.where(defined, index, np.nan)
         
 
 
-    df = pd.read_csv("${table}", sep="\\t")
-    print(df.head())
+    ${rbh_py()}
 
-    rbh = (
-        df
-        .sort_values("bit_score")
-        .groupby(["target_taxon_id", "target_uniprot_id", "ortholog_taxon_id"])
-        .tail(1)
-        .groupby(["target_taxon_id", "ortholog_taxon_id", "ortholog_uniprot_id"])
-        .tail(1)
-    )
+
+    def pivot_to_matrix(rbh, values):
+        return (
+            rbh
+            .assign(ortholog_taxon_id=lambda x: x["ortholog_taxon_id"].astype(str))
+            .groupby(["target_uniprot_id", "ortholog_taxon_id"])
+            .tail(1)
+            .drop_duplicates()
+            .pivot(
+                index="target_uniprot_id",
+                columns="ortholog_taxon_id",
+                values=values,
+            )
+            .fillna(0.)
+        )
+
+
+    df = pd.read_csv("${table}", sep="\\t")
+
+    rbh = best_reciprocal_hits(df)
     rbh.to_csv("rbh.tsv.gz", sep="\\t", index=False)
-    rbh_m = (
-        rbh
-        .assign(ortholog_taxon_id=lambda x: x["ortholog_taxon_id"].astype(str))
-        .groupby(["target_uniprot_id", "ortholog_taxon_id"])
-        .tail(1)
-        .drop_duplicates()
-        .pivot(
-            index="target_uniprot_id",
-            columns="ortholog_taxon_id",
-            values="target_ortholog_identity",
-        )
-        .fillna(0.)
-    )
+    rbh_m = pivot_to_matrix(rbh, "target_ortholog_identity")
     rbh_m.to_csv("rbh_m.tsv.gz", sep="\\t", index=True)
-    rbh_m_cov = (
-        rbh
-        .assign(ortholog_taxon_id=lambda x: x["ortholog_taxon_id"].astype(str))
-        .groupby(["target_uniprot_id", "ortholog_taxon_id"])
-        .tail(1)
-        .drop_duplicates()
-        .pivot(
-            index="target_uniprot_id",
-            columns="ortholog_taxon_id",
-            values="target_ortholog_coverage",
-        )
-        .fillna(0.)
-    )
+    rbh_m_cov = pivot_to_matrix(rbh, "target_ortholog_coverage")
     rbh_m_cov.to_csv("rbh_m_coverage.tsv.gz", sep="\\t", index=True)
 
     tax_df = (
@@ -423,15 +324,6 @@ process make_rbh_matrix {
         .tail(1)
         .set_index("target_uniprot_id")
         .loc[rbh_m.index]
-        .assign(
-            entropy=_entropy(rbh_m, axis=1),
-            sparsity=sparsity_index(rbh_m, axis=1),
-            mean_conservation=rbh_m.values.mean(axis=1),
-            median_conservation=np.median(rbh_m.values, axis=1),
-        )
-    )
-    rbh_row_data = (
-        rbh_row_data
         .assign(
             entropy=_entropy(rbh_m, axis=1),
             sparsity=sparsity_index(rbh_m, axis=1),
