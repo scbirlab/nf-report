@@ -8,29 +8,10 @@ def _indented( String code, int spaces = 4 ) {
     return code.replaceAll( /\s+$/, "" ).stripIndent().trim().readLines().join( "\n" + ( " " * spaces ) )
 }
 
-// Columns shown in the alignment-metric plots, and the ones plotted on a log scale
-def plot_constants_py() {
-    return _indented("""
-        HIST_VALUES = (
-            "alignment_length",
-            "mismatches",
-            "gap_openings",
-            "target_ortholog_identity",
-            "target_ortholog_coverage",
-            "e_value",
-            "bit_score",
-        )
-        LOG_VALUES = (
-            "e_value",
-            "bit_score",
-            "alignment_length",
-            "mismatches",
-            "gap_openings",
-        )
-    """)
-}
 
-// Best reciprocal hits: best ortholog per target per taxon, then best target per ortholog
+// LEGACY best reciprocal hits: best ortholog per target per taxon, then best target per ortholog.
+// This is a sequential filter, not a true reciprocal best hit (see hit_ranks_py for the annotation
+// that replaces it). It is still used for downstream selection until that is migrated.
 def rbh_py() {
     return _indented("""
         def best_reciprocal_hits(df):

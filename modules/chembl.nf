@@ -1,4 +1,4 @@
-process chembl_status {
+process ChemblStatus {
 
     tag "${date}"
 
@@ -33,7 +33,7 @@ process chembl_status {
 }
 
 
-process fetch_chembl_targets {
+process FetchChemblTargets {
 
     tag "v${chembl_version}:${chembl_url}"
 
