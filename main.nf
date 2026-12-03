@@ -62,6 +62,8 @@ log.info pipeline_title + """\
       min. LOEUF           : ${params.min_loeuf}
       min. ID              : ${params.min_identity}
       min. coverage        : ${params.min_coverage}
+      DIAMOND e-value      : ${params.diamond_evalue}
+      DIAMOND max. hits    : ${params.diamond_max_hits} (0 = uncapped)
       batch size           : ${params.batch_size}
       fetch inhibitors?    : ${params.inhibitors}
    output                  : ${params.outputs}
@@ -78,10 +80,10 @@ log.info pipeline_title + """\
 
 // load modules
 include { 
-   chembl_status;
+   ChemblStatus;
    fetch_chembl_compound_mechanisms;
    fetch_chembl_inhibitors;
-   fetch_chembl_targets;
+   FetchChemblTargets;
    fetch_pubchem_id;
    fetch_target_taxonomy;
    fetch_vendors;
@@ -90,8 +92,8 @@ include {
    fetch_chembl_tox;
 } from './modules/chembl-tox.nf'
 include { 
-   make_diamond_db;
-   diamond_blastp;
+   BuildDiamondDB;
+   Diamond;
 } from './modules/diamond.nf'
 include { 
    fetch_gnomad_constraints;
@@ -100,8 +102,9 @@ include {
    factorise_nmf;
 } from './modules/nmf.nf'
 include { 
-   describe;
-   find_coverage_cutoff;
+   RankHits;
+   SummarizeOrthology;
+   FindCoverageCutoff;
 } from './modules/orthology.nf'
 include { 
    describe_provenance;
@@ -142,10 +145,10 @@ include {
 workflow {
 
    if ( !params.chembl_db ) {
-      chembl_status(
+      ChemblStatus(
          Channel.of( workflow.start )
       )
-      chembl_status.out.version
+      ChemblStatus.out.version
          .first()
          .set { chembl_version }
    } else {
@@ -170,7 +173,6 @@ workflow {
          checkIfExists: true, 
       )
          .set { sample_sheet_ch }
-         
 
    }
 
@@ -204,11 +206,13 @@ workflow {
       chembl_version,
       chembl_db,
    )
-   fetch_chembl_targets(
+   FetchChemblTargets(
       chembl_url,
       chembl_version,
       chembl_db,
-   )  
+   )
+   ChemblTargets = FetchChemblTargets.out
+      .map { v -> v[-1] }
    fetch_gnomad_constraints(
       Channel.of( params.gnomad_version ),
    )
@@ -223,8 +227,7 @@ workflow {
       )
 
       merge_tox_gnomad(
-         fetch_chembl_targets.out
-            .map { v -> v[-1] },
+         ChemblTargets,
          fetch_chembl_tox.out.main,
          fetch_gnomad_constraints.out,
          Channel.value( "inner" ),
@@ -232,8 +235,7 @@ workflow {
       
    }
 
-   fetch_chembl_targets.out
-      .map { it[-1] }
+   ChemblTargets
       .splitCsv( 
          header: true, 
          elem: 0,
@@ -267,18 +269,25 @@ workflow {
       .map { v -> tuple( v.organism_id.toString(), v.organism_id ) }
       .unique()
       | fetch_fastas_from_organism_id  // Organism ID, FASTAs gz
-      | make_diamond_db
+      | BuildDiamondDB
 
-   make_diamond_db.out
-      .combine( uniprot_fastas )
-      | diamond_blastp
+   Diamond(
+      BuildDiamondDB.out
+         .combine( uniprot_fastas ),
+      Channel.value( params.diamond_evalue ),
+      Channel.value( params.diamond_max_hits ),
+   )
+
+   // Annotate every hit with ranks and best-hit flags; nothing is filtered here
+   RankHits(
+      Diamond.out.data
+      .combine( ChemblTargets ),
+      Channel.value( params.diamond_max_hits ),
+   )
 
    merge_tables(
-      diamond_blastp.out.data
-         .combine( 
-            fetch_chembl_targets.out
-               .map { v -> v[-1] }, 
-         ),
+      RankHits.out
+         .combine( ChemblTargets ),
       Channel.value( "inner" ),
       Channel.value( false ),
       Channel.value( false ),
@@ -305,7 +314,7 @@ workflow {
       Channel.value( "targets" ),
       Channel.value( "tsv" ),
    ) 
-      | describe
+      | SummarizeOrthology
 
    stack_tables4.out
       .combine( fetch_taxonomic_ranks.out )
@@ -330,19 +339,21 @@ workflow {
          & silhouette
       )
 
-   stack_tables4.out
-      .combine( make_rbh_matrix.out.table, by: 0 )
-      | find_coverage_cutoff
+   FindCoverageCutoff(
+      stack_tables4.out
+         .combine( make_rbh_matrix.out.table, by: 0 ),
+      Channel.value( params.coverage_cutoff_fallback ),
+   )
 
    stack_tables4.out
-      .combine( find_coverage_cutoff.out.cutoff, by: 0 )
+      .combine( FindCoverageCutoff.out.cutoff, by: 0 )
       .combine( fetch_taxonomic_ranks.out )
       | describe_provenance
 
    if ( params.inhibitors ) {
 
       fetch_species_gene_names.out
-         .combine( find_coverage_cutoff.out.cutoff.map { v -> v[1] } )
+         .combine( FindCoverageCutoff.out.cutoff.map { v -> v[1] } )
          .set { all_targets }
       filter_target_list(
          all_targets,
