@@ -26,7 +26,10 @@
 1. Fetch all high confidence targets with inhibitors from ChEMBL
 2. Fetch all protein sequences for targets from UniProt
 3. Fetch proteomes of query organisms from UniProt
-4. BLAST target protein sequences against query organism proteomes
+4. BLAST target protein sequences against query organism proteomes, keeping all hits under the e-value cutoff
+   and annotating each with ranks, relative scores and best-hit flags (see *Hit tables* below). Reciprocity is an
+   annotation only in this table: downstream target selection and the RBH matrices still use the legacy sequential
+   best-hit filter until they are migrated.
 5. Annotate LOEUF genomic constraint scores for human targets
 6. Output inhibitors for targets meeting identity, coverage, and LOEUF cutoffs from ChEMBL
 
@@ -146,6 +149,10 @@ The following parameters have default options, and are **optional**.
 - `min_coverage = 0.7`: minimum sequence coverage for orthology
 - `min_loeuf = 0.515`: minimum genomic constraint for human targets
 - `min_pchembl = 6.0`: minimum inhibitor pChEMBL
+- `diamond_evalue = 1e-2`: DIAMOND e-value cutoff for reported hits
+- `diamond_max_hits = 0`: maximum hits reported per target per proteome (`0` = uncapped). DIAMOND also uses this value in its
+  search heuristics, so a cap can change which hits are found, not just how many are printed. Targets that reach the cap get
+  `forward_hit_limit_reached`
 - `gnomad_version = "4.1"`: which gNOMAD version to use for LOEUF values
 - `tox_cell_lines = ["HCT116","HEK293T",...,"CHO"]`: cell lines to fetch toxicity data
 - `outputs = "outputs"`: output directory
@@ -191,6 +198,28 @@ params {
 ## Outputs
 
 Outputs are saved in the `output` folder defined above. 
+
+### Hit tables (`blast-results/<organism>-hits-ranked.tsv.gz`)
+
+One row per (`target_uniprot_id`, `ortholog_uniprot_id`, `target_taxon_id`) within each organism's output: one best HSP per protein
+pair (DIAMOND's default), repeated once per source taxon when an accession maps to several taxa. The alignment columns repeat
+across those rows; only the taxon-dependent reverse annotations differ. 
+
+**All ranks are conditional on the alignments reported by DIAMOND.**
+
+- `target_ortholog_coverage`, `ortholog_coverage`: aligned span (`aln_*_start`/`aln_*_end`) divided by target / ortholog length.
+- `raw_score`: DIAMOND's integer alignment score.
+- `forward_rank`, `forward_relative_bit_score`: rank (ties share the best rank) and fraction of the best bit score among this target's hits in the proteome.
+- `target_taxon_id`, `reverse_target_rank`, `reverse_relative_bit_score`: the same for this ortholog's hits among ChEMBL targets **from the same source species**.
+  This is restricted to ChEMBL targets, not the source species' whole proteome. A target accession mapped to several taxa appears once per
+  taxon, each ranked within its own taxon.
+- `is_best_hit`: `forward_rank == 1`. 
+- `is_restricted_rbh`: best in both directions (tied pairs are all retained); empty when it is a
+  best hit but its reverse rank is unknown.
+- `n_forward_hits`, `forward_hit_limit_reached`: hits for the target, and whether `diamond_max_hits` was reached (it may or may not have hidden hits).
+- `reverse_rank_uncertain`: only meaningful when capped. True if another target from the same species reached the cap without reporting
+  this ortholog, and its weakest reported score is not below this hit's score, therefore a hidden alignment could change the reverse rank.
+  This bound is approximate because the cap also changes DIAMOND's heuristics.
 
 ## Issues, problems, suggestions
 
