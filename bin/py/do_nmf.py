@@ -4,8 +4,9 @@ from collections import defaultdict
 import os
 import sys
 
-os.makedirs("mpl-tmp")
-os.environ["MPLCONFIGDIR"] = "mpl-tmp"
+from carabiner import print_err
+import numpy as np
+import pandas as pd
 
 
 def find_knee(x, y):
@@ -26,6 +27,7 @@ def find_knee(x, y):
 
 
 def nmf(X, ncomps=2, max_iter=1_000, seed=42, **kwargs):
+    from sklearn.decomposition import NMF
     factorizer = NMF(
         n_components=int(ncomps), #'auto',
         max_iter=int(max_iter),
@@ -71,12 +73,12 @@ def nmf_scan(X, num=10, max_iter=1_000, seed=42, **kwargs):
 
 
 if __name__ == "__main__":
-    from carabiner import print_err
+    
     from carabiner.mpl import grid, figsaver
-    import numpy as np
-    import pandas as pd
-    from sklearn.decomposition import NMF
     from tqdm.auto import tqdm
+
+    os.makedirs("mpl-tmp")
+    os.environ["MPLCONFIGDIR"] = "mpl-tmp"
 
     figsave = figsaver(
         output_dir="plots",
@@ -84,7 +86,7 @@ if __name__ == "__main__":
         dpi=600,
     )
     
-    m = pd.read_csv(sys.argv[1], sep="\\t", index_col=0)
+    m = pd.read_csv(sys.argv[1], sep="\t", index_col=0)
 
     results, (knee_x, knee_y), factorizer, (W, H) = nmf_scan(
         m,
@@ -97,13 +99,13 @@ if __name__ == "__main__":
         index=pd.Index(list(range(H.shape[0])), name="nmf_factors"),
         columns=pd.Index(m.columns.values, name="ortholog_taxon_id"),
     )
-    H.to_csv(f"{H.columns.names[0]}.tsv.gz", sep="\\t")
+    H.to_csv(f"{H.columns.names[0]}.tsv.gz", sep="\t")
     W = pd.DataFrame(
         W, 
         index=pd.Index(m.index.values, name="target_uniprot_id"),
         columns=pd.Index(list(range(W.shape[1])), name="nmf_factors"),
     )
-    W.to_csv(f"{W.index.names[0]}.tsv.gz", sep="\\t")
+    W.to_csv(f"{W.index.names[0]}.tsv.gz", sep="\t")
 
     fig, axes = grid()
     axes.plot(
