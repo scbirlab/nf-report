@@ -14,8 +14,9 @@ dependencies:
     - pip:
         - "carabiner-tools[pd,mpl]>=0.0.6"
         - "numpy"
+        - "polars[numpy,pandas,pyarrow]"
         - "scikit-learn>=1.5"
-        - "schemist>=0.1.7"
+        - "schemist>=0.1.9"
         - "seaborn"
         - "umap-learn>=0.5.7"
         
