@@ -5,18 +5,18 @@ import sys
 from carabiner import print_err
 import pandas as pd
 
-PAIR_COLUMNS = ["target_uniprot_id", "ortholog_uniprot_id"]
+PAIR_COLUMNS = ["target_protein_uniprot_id", "ortholog_uniprot_id"]
 RANK_COLUMNS = [
     "target_taxon_id",
-    "forward_rank",
-    "reverse_target_rank",
-    "forward_relative_bit_score",
-    "reverse_relative_bit_score",
-    "n_forward_hits",
-    "forward_hit_limit_reached",
-    "reverse_rank_uncertain",
-    "is_best_hit",
-    "is_restricted_rbh",
+    "orthology_forward_rank",
+    "orthology_reverse_rank",
+    "orthology_forward_relative_bit_score",
+    "orthology_reverse_relative_bit_score",
+    "orthology_n_forward_hits",
+    "orthology_forward_hit_limit_reached",
+    "orthology_reverse_rank_uncertain",
+    "orthology_is_best_forward_hit",
+    "orthology_is_restricted_rbh",
 ]
 
 
@@ -27,22 +27,22 @@ def _reverse_rank_uncertain(ranked: pd.DataFrame, score: str):
     # outrank or tie it. Targets that did not reach the limit are complete.
     uncertain = pd.Series(False, index=ranked.index, dtype="boolean")
     uncertain[ranked["target_taxon_id"].isna()] = pd.NA
-    capped = ranked.loc[ranked["forward_hit_limit_reached"].fillna(False).astype(bool)]
+    capped = ranked.loc[ranked["orthology_forward_hit_limit_reached"].fillna(False).astype(bool)]
     if capped.empty:
         return uncertain
     weakest = (
         capped
-        .groupby(["target_taxon_id", "target_uniprot_id"])[score]
+        .groupby(["target_taxon_id", "target_protein_uniprot_id"])[score]
         .min()
         .reset_index()
         .sort_values(score, ascending=False)
     )
     for taxon, caps in weakest.groupby("target_taxon_id"):
-        cap_targets = caps["target_uniprot_id"].tolist()
+        cap_targets = caps["target_protein_uniprot_id"].tolist()
         cap_scores = caps[score].tolist()
         in_taxon = ranked.loc[(ranked["target_taxon_id"] == taxon).fillna(False).astype(bool)]
         for _, group in in_taxon.groupby("ortholog_uniprot_id"):
-            reporting = set(group["target_uniprot_id"])
+            reporting = set(group["target_protein_uniprot_id"])
             ceiling = next(
                 (s for t, s in zip(cap_targets, cap_scores) if t not in reporting),
                 None,
@@ -59,7 +59,7 @@ def rank_hits(
 ):
     # hits: DIAMOND hit table (one row per target-ortholog pair expected)
 
-    # taxon_map: target_uniprot_id -> target_taxon_id (may repeat, may have gaps)
+    # taxon_map: target_protein_uniprot_id -> target_taxon_id (may repeat, may have gaps)
 
     # max_hits: the --max-target-seqs used (0 = uncapped)
 
@@ -74,11 +74,11 @@ def rank_hits(
 
     hits = hits.drop(columns=[c for c in RANK_COLUMNS if c in hits])
     original_columns = list(hits.columns)
-    score = "raw_score" if "raw_score" in hits.columns else "bit_score"
+    score = "orthology_raw_score" if "orthology_raw_score" in hits.columns else "orthology_bit_score"
 
     hits = hits.assign(**{
         col: lambda x, c=col: pd.to_numeric(x[c])
-        for col in {score, "bit_score"}
+        for col in {score, "orthology_bit_score"}
     })
 
     # One row per protein pair, keeping the best alignment if DIAMOND reported several
@@ -94,35 +94,41 @@ def rank_hits(
 
     # Forward ranking belongs to the protein pair, so it is calculated before targets are
     # expanded to their source taxa
-    forward = hits.groupby("target_uniprot_id")
+    forward = hits.groupby("target_protein_uniprot_id")
     hits = (
         hits
         .assign(
-            forward_rank=forward[score].rank(method="min", ascending=False).astype(int),
-            forward_relative_bit_score=hits["bit_score"] / forward["bit_score"].transform("max"),
-            n_forward_hits=forward[score].transform("size").astype(int),
-            forward_hit_limit_reached=lambda x: (max_hits > 0) & (x["n_forward_hits"] >= max_hits),
+            orthology_forward_rank=forward[score].rank(method="min", ascending=False).astype("Int64"),
+            orthology_forward_relative_bit_score=hits["orthology_bit_score"] / forward["orthology_bit_score"].transform("max"),
+            orthology_n_forward_hits=forward[score].transform("size").astype("Int64"),
+            orthology_forward_hit_limit_reached=lambda x: (max_hits > 0) & (x["orthology_n_forward_hits"] >= max_hits),
         )
     )
 
     # Keep every distinct (accession, taxon) mapping rather than choosing one
     taxon_map = (
-        taxon_map[["target_uniprot_id", "target_taxon_id"]]
+        taxon_map
+        [["target_protein_uniprot_id", "target_taxon_id"]]
         .dropna(subset=["target_taxon_id"])
         .drop_duplicates()
-        .assign(target_taxon_id=lambda x: x["target_taxon_id"].astype(int))
+        .assign(target_taxon_id=lambda x: x["target_taxon_id"].astype("Int64"))
     )
 
-    n_taxa = taxon_map.groupby("target_uniprot_id")["target_taxon_id"].nunique()
+    n_taxa = (
+        taxon_map
+        .groupby("target_protein_uniprot_id")
+        ["target_taxon_id"]
+        .nunique()
+    )
     n_dupes = int((n_taxa > 1).sum())
     if n_dupes > 0:
-        print_err(f"NOTE: {n_dupes} target accessions map to several taxa; keeping every mapping")
+        print_err(f"[INFO] {n_dupes} target accessions map to several taxa; keeping every mapping")
     
     ranked = (
         hits
         .merge(
             taxon_map, 
-            on="target_uniprot_id", 
+            on="target_protein_uniprot_id", 
             how="left",
         )
         .assign(target_taxon_id=lambda x: x["target_taxon_id"].astype("Int64"))  # nullable: hits can lack a taxon
@@ -136,37 +142,48 @@ def rank_hits(
     ranked = (
         ranked
         .assign(
-            reverse_target_rank=reverse[score].rank(method="min", ascending=False).astype("Int64"),
-            reverse_relative_bit_score=ranked["bit_score"] / reverse["bit_score"].transform("max"),
-            reverse_rank_uncertain=_reverse_rank_uncertain(ranked, score),
-            is_best_hit=(ranked["forward_rank"] == 1).astype(bool),
+            orthology_reverse_rank=reverse[score].rank(method="min", ascending=False).astype("Int64"),
+            orthology_reverse_relative_bit_score=ranked["orthology_bit_score"] / reverse["orthology_bit_score"].transform("max"),
+            orthology_reverse_rank_uncertain=_reverse_rank_uncertain(ranked, score),
+            orthology_is_best_forward_hit=(ranked["orthology_forward_rank"] == 1).astype("boolean"),
             # nullable: NA when this is a best hit whose reverse rank is unknown (no taxon)
-            is_restricted_rbh=lambda x: x["is_best_hit"].astype("boolean") & (x["reverse_target_rank"] == 1),
+            orthology_is_restricted_rbh=lambda x: x["orthology_is_best_forward_hit"].astype("boolean") & (x["orthology_reverse_rank"] == 1),
         )
     )
     return ranked[original_columns + RANK_COLUMNS]
 
 
-if __name__ == "__main__": 
+if __name__ == "__main__":
+
+    import polars as pl
 
     HITS = sys.argv[1]
     TARGETS = sys.argv[2]
-    MAX_HITS = int(sys.argv[3])
+    PROTEINS = sys.argv[3]
+    MAX_HITS = int(sys.argv[4])
 
-    hits = pd.read_csv(HITS, sep="\t")
-    targets = pd.read_csv(
-        TARGETS, 
-        sep="\t", 
-        usecols=["target_uniprot_id", "target_taxon_id"],
-    )
+    hits = pl.scan_csv(HITS, separator="\t").collect().to_pandas()
     print_err(f"{hits.shape=}")
+    targets = pl.scan_csv(
+        TARGETS,
+        separator="\t",
+    ).select(["target_taxon_id", "target_chembl_id"]).unique()
+    proteins = pl.scan_csv(
+        PROTEINS, 
+        separator="\t",
+    ).select(["target_chembl_id", "target_protein_uniprot_id"]).unique()
 
     ranked = rank_hits(
         hits, 
-        targets,
+        targets.join(
+            proteins,
+            on="target_chembl_id",
+            how="left",
+            validate="1:m",
+        ).collect().to_pandas(),
         max_hits=int(MAX_HITS),  # 0 = uncapped
     )
-    ranked.to_csv("hits-ranked.tsv.gz", sep="\t", index=False)
+    ranked.to_csv("orthology.tsv.gz", sep="\t", index=False)
 
     print_err(f"{ranked.shape=}")
-    print_err(f"{ranked['is_best_hit'].sum()=} {ranked['is_restricted_rbh'].sum()=}")
+    print_err(f"{ranked['orthology_is_best_forward_hit'].sum()=} {ranked['orthology_is_restricted_rbh'].sum()=}")

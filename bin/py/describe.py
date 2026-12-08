@@ -4,7 +4,7 @@ import os
 import sys
 
 
-def main(table: str):
+def main(orthology: str, orthologs: str):
 
     # matplotlib reads MPLCONFIGDIR when first imported, so set it up before importing any plotting code
     os.makedirs("mpl-tmp", exist_ok=True)
@@ -13,6 +13,7 @@ def main(table: str):
     from carabiner import print_err
     from carabiner.mpl import figsaver, scattergrid
     import pandas as pd
+    import polars as pl
 
     from scattergrid.defaults import scattergrid_defaults, subsample
 
@@ -23,9 +24,27 @@ def main(table: str):
         dpi=600,
     )
 
-    df = pd.read_csv(table, sep="\t")
-    print_err(f"{df['ortholog_taxon_id'].nunique()=}")
-    print_err(f"{df.shape=}")
+    orthology_df = pl.scan_csv(orthology, separator="\t")
+    ortholog_df = pl.scan_csv(orthologs, separator="\t")
+    print_err(f"{(
+        ortholog_df
+        .select(['ortholog_taxon_id'])
+        .unique()
+        .collect()
+        .shape[0]
+    )=}")
+
+    df = (
+        orthology_df
+        .join(
+            ortholog_df,
+            how="left",
+            on="ortholog_uniprot_id",
+            validate="m:1",
+        )
+        .collect()
+        .to_pandas()
+    )
 
     df_sampled = subsample(
         df,
@@ -41,4 +60,4 @@ def main(table: str):
 
 if __name__ == "__main__":
 
-    main(sys.argv[1])
+    main(*sys.argv[1:3])

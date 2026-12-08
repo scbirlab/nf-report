@@ -48,7 +48,7 @@ process Diamond {
 
     script:
     """
-    set -euo pipefail
+    set -euox pipefail
 
     # Coverage is measured from alignment coordinates (aligned span / sequence length), not from
     # the gapped alignment length. DIAMOND reports only the best HSP per (query, subject) pair by
@@ -59,7 +59,7 @@ process Diamond {
     # also uses this value in its search heuristics, so a non-zero cap can change which hits are found.
     # raw_score is reported next to bit_score because bit scores are rounded, which creates artificial ties.
     
-    header="target_uniprot_id,ortholog_uniprot_id,target_accession,ortholog_accession,target_length,ortholog_length,alignment_length,target_ortholog_identity,gap_openings,mismatches,e_value,bit_score,aln_target_start,aln_target_end,aln_ortholog_start,aln_ortholog_end,raw_score,target_ortholog_coverage,ortholog_coverage"
+    header="target_protein_uniprot_id,ortholog_uniprot_id,target_protein_accession,ortholog_accession,target_protein_length,ortholog_length,orthology_alignment_length,orthology_identity,orthology_gap_openings,orthology_mismatches,orthology_e_value,orthology_bit_score,orthology_aln_target_start,orthology_aln_target_end,orthology_aln_ortholog_start,orthology_aln_ortholog_end,orthology_raw_score,orthology_target_coverage,orthology_ortholog_coverage"
     
     diamond blastp \\
         --query "${queries}" \\

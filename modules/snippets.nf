@@ -25,3 +25,8 @@ def rbh_py() {
             )
     """)
 }
+
+
+def user_agent() {
+    return "-A 'scbirlab-nf-report/0.4 (+https://scbirlab.org; contact: eachan.johnson@crick.ac.uk)'"
+}

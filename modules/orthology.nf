@@ -1,23 +1,22 @@
 process SummarizeOrthology {
 
-    tag "${id}"
     label 'big_mem'
 
     publishDir( 
         "${params.outputs}/orthology", 
         mode: 'copy',
-        saveAs: { "${id}.${it}" }
+        saveAs: { "${it}" }
     )
 
     input:
-    tuple val( id ), path( table )
+    tuple path( orthology ), path( orthologs )
 
     output:
-    tuple val( id ), path( 'plots/alignment-metrics.{csv,png}' ), emit: plots
+    path( 'plots/alignment-metrics.{csv,png}' ), emit: plots
 
     script:
     """
-    python ${projectDir}/bin/py/describe.py "${table}"
+    python "${projectDir}"/bin/py/describe.py "${orthology}" "${orthologs}"
 
     """
 }
@@ -45,7 +44,7 @@ process FindCoverageCutoff {
 
     script:
     """
-    python ${projectDir}/bin/py/get-coverage-cutoff.py \\
+    python "${projectDir}"/bin/py/get-coverage-cutoff.py \\
         "${full_table}" "${rbh_table}" "${cutoff_fallback}"
 
     """
@@ -56,29 +55,29 @@ process FindCoverageCutoff {
 process RankHits {
 
     // Annotates every DIAMOND hit with forward/reverse ranks, relative bit scores and best-hit
-    // flags (see hit_ranks_py in snippets.nf). Nothing is filtered here: reciprocity is an
+    // Nothing is filtered here: reciprocity is an
     // annotation, and all rankings are conditional on the alignments DIAMOND reported.
 
     tag "${id}"
     label 'med_mem'
 
     publishDir( 
-        "${params.outputs}/diamond/ranked", 
+        "${params.outputs}/tables/orthology", 
         mode: 'copy',
-        saveAs: { "${id}.${it}" }
+        saveAs: { "ortholog_taxon_id=${id}/${it}" }
     )
 
     input:
-    tuple val( id ), path( hits ), path( targets )
+    tuple val( id ), path( hits ), path( targets ), path( proteins )
     val max_hits
 
     output:
-    tuple val( id ), path( "hits-ranked.tsv.gz" )
+    tuple val( id ), path( "orthology.tsv.gz" )
 
     script:
     """
-    python ${projectDir}/bin/py/rank-hits.py \\
-        "${hits}" "${targets}" "${max_hits}"
+    python "${projectDir}"/bin/py/rank-hits.py \\
+        "${hits}" "${targets}" "${proteins}" "${max_hits}"
     
     """
 

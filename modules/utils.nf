@@ -1,8 +1,12 @@
 include { rbh_py } from './snippets.nf'
 
-process stack_tables {
+process StackTables {
 
-    tag "${id} -> ${directory}/${id}.${filename}.gz"
+    tag "${id}${ 
+        (directory && filename) 
+        ? " -> ${directory}/${id}.${filename}.gz" 
+        : ""  
+    }"
     label 'big_mem'
     time '1d'
     stageInMode 'link'
@@ -10,9 +14,12 @@ process stack_tables {
     publishDir( 
         "${params.outputs}/${directory}", 
         mode: 'copy',
-        saveAs: { (directory && filename) ? "${id}.${filename}.gz" : null },
+        saveAs: { 
+            (directory && filename) 
+            ? "${directory}/${id}.${filename}.gz" 
+            : null 
+        },
     )
-
 
     input:
     tuple val( id ), path( tables, stageAs: 'table-?????/*' )
@@ -59,42 +66,88 @@ process stack_tables {
 }
 
 
-process merge_tables {
+process MergeTables {
 
-    tag "${id}|${how} -> ${directory}/${id}.${filename}.gz"
+    tag "${id}${ 
+        (args.dir && filename) 
+        ? " -> ${args.dir}/${id}.${args.filename}.gz" 
+        : ""  
+    }"
     stageInMode 'link'
 
-    errorStrategy 'retry'  // sometimes container fails to load
-    maxRetries 2
-
     publishDir( 
-        "${params.outputs}/${directory}", 
+        "${params.outputs}", 
         mode: 'copy',
-        saveAs: { (directory && filename) ? "${id}.${filename}.gz" : null },
+        saveAs: { (args.dir && args.filename) ? "${args.dir}/${id}.${args.filename}.gz" : null },
     )
 
     input:
-    tuple val( id ), path( table1, stageAs: 'left-??/*' ), path( table2, stageAs: 'right-??/*' )
-    val how
-    val directory
-    val filename
+    tuple val( id ), 
+        path( left, stageAs: 'left-??/*' ), 
+        path( right, stageAs: 'right-??/*' )
+    val args
 
     output:
     tuple val( id ), path( 'merged.tsv.gz' )
 
     script:
+    def full_key = args.key.join('", "')
+    def do_retain = args.retain ? "True" : "False"
+    def retain_list = args.retain ? "['${args.retain.join("', '")}']" : "[]"
     """
     #!/usr/bin/env python
 
-    import pandas as pd
-    (
-        pd.merge(
-            pd.read_csv("${table1}", sep="\\t"),
-            pd.read_csv("${table2}", sep="\\t"),
-            how="${how}",
+    from glob import glob
+
+    import polars as pl
+
+    def merge(left, right, on, how="inner", **kwargs):
+        return left.join(
+            right,
+            on=on,
+            how="full" if how == "outer" else how,
+            coalesce=True,
+            nulls_equal=True,
+            **kwargs,
         )
-        .drop_duplicates()
-        .to_csv("merged.tsv.gz", sep="\\t", index=False)
+
+    
+    def resolve_glob(x: str):
+        x0 = glob(x)
+        if len(x0) > 1:
+            return x
+        else:
+            return x0[0]
+
+
+    def scan_csv(x: str):
+        return pl.scan_csv(
+            resolve_glob(x), 
+            separator="\\t",
+        )
+
+    df = (
+        scan_csv("left-*/*")
+        .pipe(
+            merge,
+            scan_csv("right-*/*"),
+            on=["${full_key}"],
+            how="${args.how}",
+            validate="${args.validate ?: "m:m"}",
+        )
+    )
+
+    if ${do_retain}:
+        df = df.select(${retain_list})
+    
+    df = (
+        df
+        .unique()
+        .sink_csv(
+            "merged.tsv.gz",
+            separator="\\t",
+            compression="gzip",
+        )
     )
 
     """
@@ -103,7 +156,7 @@ process merge_tables {
 
 process merge_tox_gnomad {
 
-    tag "${table1}:${table2}:${table3}"
+    tag "${targets}:${proteins}:${tox}:${gnomad}"
 
     publishDir( 
         "${params.outputs}/toxicity", 
@@ -111,9 +164,10 @@ process merge_tox_gnomad {
     )
 
     input:
-    path( table1 )
-    path( table2 )
-    path( table3 )
+    path( targets )
+    path( proteins )
+    path( tox )
+    path( gnomad )
     val how
 
     output:
@@ -122,25 +176,50 @@ process merge_tox_gnomad {
     script:
     """
     #!/usr/bin/env python
-    import pandas as pd
+
+    import polars as pl
+
+    def merge(left, right, on, how="inner", **kwargs):
+        return left.join(
+            right,
+            on=on,
+            how="full" if how == "outer" else how,
+            coalesce=True,
+            nulls_equal=True,
+            **kwargs,
+        )
+
 
     (
-        pd.read_csv("${table1}", sep="\\t")
-        .query("target_taxon_id == 9606")
-        .merge(
-            pd.read_csv("${table2}", sep="\\t"),
+        pl.scan_csv("${targets}", separator="\\t")
+        .filter(pl.col("target_taxon_id") == 9606)
+        .pipe(
+            merge,
+            pl.scan_csv("${proteins}", separator="\\t"),
+            on=["target_chembl_id"],
             how="${how}",
+            validate="1:m",
         )
-        .drop_duplicates()
-        .merge(
-            pd.read_csv("${table3}", sep="\\t"),
+        .pipe(
+            merge,
+            pl.scan_csv("${tox}", separator="\\t"),
+            on=["target_chembl_id"],
             how="${how}",
+            validate="m:m",
         )
-        .drop_duplicates()
-        .to_csv(
-            "target-tox-gnomad.tsv.gz", 
-            sep="\\t", 
-            index=False,
+        .unique()
+        .pipe(
+            merge,
+            pl.scan_csv("${gnomad}", separator="\\t"),
+            on=["target_protein_uniprot_id"],
+            how="${how}",
+            validate="m:1",
+        )
+        .unique()
+        .sink_csv(
+            "target-tox-gnomad.tsv.gz",
+            separator="\\t",
+            compression="gzip",
         )
     )
     

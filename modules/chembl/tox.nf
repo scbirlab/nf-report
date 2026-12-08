@@ -1,4 +1,6 @@
-process fetch_chembl_tox {
+include { user_agent } from '../snippets.nf'
+
+process ChemblTox {
 
     tag "v${chembl_version}:${chembl_url}:${cell_ids.join(',')}"
 
@@ -85,7 +87,7 @@ process fetch_chembl_tox {
     while [ "\$(cat next_page.txt)" != "null" ]
     do  
         sleep \$SLEEP_TIME
-        curl -s  -A 'scbirlab-nf-report/0.4 (+https://scbirlab.org; contact: eachan.johnson@crick.ac.uk)' \
+        curl -s ${user_agent()} \\
             "${chembl_url}\$(cat next_page.txt)" > response.json
         parse_assay < response.json >> chembl_assays.tsv
         jq -r '.page_meta.next' < response.json > next_page.txt
@@ -150,7 +152,7 @@ process fetch_chembl_tox {
         query="molecule_chembl_id__in=\${ids}"
         init_url="\${root_url}?\${base_query}&\${query}&limit=0"
 
-        curl -s  -A 'scbirlab-nf-report/0.4 (+https://scbirlab.org; contact: eachan.johnson@crick.ac.uk)' \
+        curl -s ${user_agent()} \\
             "\${init_url}" > response.json
 
         parse_mechansisms < response.json >> targets.tsv
@@ -199,7 +201,7 @@ process fetch_chembl_tox {
         while [ "\$(cat next_page.txt)" != "null" ]
         do  
             sleep \$SLEEP_TIME
-            curl -s -A 'scbirlab-nf-report/0.4 (+https://scbirlab.org; contact: eachan.johnson@crick.ac.uk)' \
+            curl -s ${user_agent()} \\
                 "${chembl_url}\$(cat next_page.txt)" > response.json
             parse_inhibition < response.json >> inhibition.tsv
             jq -r '.page_meta.next' < response.json > next_page.txt
