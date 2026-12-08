@@ -12,6 +12,40 @@ import pytest
 from conftest import BIN_PY
 
 
+def write_target_tables(path, mapping):
+    targets = pd.DataFrame(
+        [
+            {
+                "target_chembl_id": f"CHEMBL{i}",
+                "target_taxon_id": taxon,
+            }
+            for i, (_, taxon) in enumerate(mapping)
+        ]
+    )
+
+    proteins = pd.DataFrame(
+        [
+            {
+                "target_chembl_id": f"CHEMBL{i}",
+                "target_protein_uniprot_id": accession,
+            }
+            for i, (accession, _) in enumerate(mapping)
+        ]
+    )
+
+    targets.to_csv(
+        path / "targets.tsv.gz",
+        sep="\t",
+        index=False,
+    )
+
+    proteins.to_csv(
+        path / "proteins.tsv.gz",
+        sep="\t",
+        index=False,
+    )
+
+
 @pytest.fixture
 def rank_hits(rank_hits_module):
     return rank_hits_module.rank_hits
@@ -44,7 +78,7 @@ def make_taxa(mapping):
 
 
 def get(ranked, target, ortholog, taxon=None):
-    mask = (ranked["target_uniprot_id"] == target) & (ranked["ortholog_uniprot_id"] == ortholog)
+    mask = (ranked["target_protein_uniprot_id"] == target) & (ranked["ortholog_uniprot_id"] == ortholog)
     if taxon is not None:
         mask &= ranked["target_taxon_id"] == taxon
     assert mask.sum() == 1, f"expected exactly one row for {target}-{ortholog}, got {mask.sum()}"
@@ -61,7 +95,7 @@ def test_sequential_filter_counterexample_only_b_y_is_reciprocal(rank_hits):
     ranked = rank_hits(hits, make_taxa([("A", 1), ("B", 1)]))
     assert rbh_pairs(ranked) == {("B", "Y")}
     ax = get(ranked, "A", "X")
-    assert ax["orthology_is_best_hit"] and ax["orthology_forward_rank"] == 1 and ax["orthology_reverse_rank"] == 2
+    assert ax["orthology_is_best_forward_hit"] and ax["orthology_forward_rank"] == 1 and ax["orthology_reverse_rank"] == 2
     assert not ax["orthology_is_restricted_rbh"]
     assert get(ranked, "A", "Y")["orthology_forward_relative_bit_score"] == pytest.approx(0.8)
     assert get(ranked, "A", "X")["orthology_reverse_relative_bit_score"] == pytest.approx(100 / 110)
@@ -139,7 +173,7 @@ def test_missing_taxonomy_gives_undefined_reverse_ranks(rank_hits):
     other = get(ranked, "F", "Y")
     for column in ["orthology_reverse_rank", "orthology_reverse_relative_bit_score", "orthology_reverse_rank_uncertain"]:
         assert pd.isna(best[column]), column
-    assert best["orthology_forward_rank"] == 1 and best["orthology_is_best_hit"]
+    assert best["orthology_forward_rank"] == 1 and best["orthology_is_best_forward_hit"]
     assert pd.isna(best["orthology_is_restricted_rbh"])  # unknown, not failed
     assert other["orthology_is_restricted_rbh"] is False or other["orthology_is_restricted_rbh"] == False  # noqa: E712
     assert not pd.isna(other["orthology_is_restricted_rbh"])  # not the best hit, so definitely not an RBH
@@ -200,7 +234,9 @@ def test_uncapped_search_has_no_limit_flags(rank_hits):
 def test_command_line_entry_point_writes_ranked_table(tmp_path, rank_columns):
     # the way Nextflow calls it: rank-hits.py <hits> <targets> <max_hits>, output in the working directory
     hits = make_hits([("A", "X", 100), ("A", "Y", 80), ("B", "X", 110)])
-    hits_path, targets_path, proeins_path = tmp_path / "hits.tsv.gz", tmp_path / "targets.tsv.gz", tmp_path / "proteins.tsv.gz"
+    hits_path = tmp_path / "hits.tsv.gz"
+    targets_path = tmp_path / "targets.tsv.gz"
+    proteins_path = tmp_path / "proteins.tsv.gz"
     hits.to_csv(hits_path, sep="\t", index=False)
     # the real ChEMBL target table has many other columns, and repeated accessions
     pd.DataFrame({
@@ -221,8 +257,17 @@ def test_command_line_entry_point_writes_ranked_table(tmp_path, rank_columns):
         index=False,
     )
     run = subprocess.run(
-        [sys.executable, str(BIN_PY / "rank-hits.py"), str(hits_path), str(targets_path) str(proteins_path), "0"],
-        cwd=tmp_path, capture_output=True, text=True,
+        [
+            sys.executable,
+            str(BIN_PY / "rank-hits.py"),
+            str(hits_path),
+            str(targets_path),
+            str(proteins_path),
+            "0",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
     )
     assert run.returncode == 0, run.stderr
     ranked = pd.read_csv(
@@ -237,7 +282,7 @@ def test_command_line_entry_point_writes_ranked_table(tmp_path, rank_columns):
 def test_command_line_untaxed_target_leaves_empty_taxon_and_rbh(tmp_path):
     hits = make_hits([("F", "X", 100), ("A", "X", 90)])
     hits.to_csv(tmp_path / "hits.tsv.gz", sep="\t", index=False)
-    make_taxa([("A", 1)]).to_csv(tmp_path / "targets.tsv.gz", sep="\t", index=False)
+    write_target_tables(tmp_path, [("A", 1)])
     run = subprocess.run(
         [sys.executable, str(BIN_PY / "rank-hits.py"), "hits.tsv.gz", "targets.tsv.gz", "proteins.tsv.gz", "0"],
         cwd=tmp_path, capture_output=True, text=True,
@@ -255,7 +300,7 @@ def test_command_line_untaxed_target_leaves_empty_taxon_and_rbh(tmp_path):
 def test_max_hits_argument_reaches_the_limit_flags(tmp_path):
     hits = make_hits([("B", "Y", 300), ("B", "W", 250), ("A", "X", 100)])
     hits.to_csv(tmp_path / "hits.tsv.gz", sep="\t", index=False)
-    make_taxa([("A", 1), ("B", 1)]).to_csv(tmp_path / "targets.tsv.gz", sep="\t", index=False)
+    write_target_tables(tmp_path, [("A", 1)])
     run = subprocess.run(
         [sys.executable, str(BIN_PY / "rank-hits.py"), "hits.tsv.gz", "targets.tsv.gz", "proteins.tsv.gz", "2"],
         cwd=tmp_path, capture_output=True, text=True,

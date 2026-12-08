@@ -102,7 +102,9 @@ def test_script_end_to_end(tmp_path, coverage_cutoff_module):
 def test_script_end_to_end_with_fallback_still_writes_all_outputs(tmp_path, coverage_cutoff_module):
     # constant coverage: no density can be fitted, which must not break the plots or the outputs
     pytest.importorskip("carabiner.mpl")
-    full = ranked_like_table().assign(target_ortholog_coverage=0.8)
+    full = ranked_like_table().assign(
+        orthology_target_coverage=0.8
+    )
     full.to_csv(tmp_path / "full.tsv", sep="\t", index=False)
     full.to_csv(tmp_path / "rbh.tsv", sep="\t", index=False)
     run = subprocess.run(
@@ -115,15 +117,51 @@ def test_script_end_to_end_with_fallback_still_writes_all_outputs(tmp_path, cove
     assert (tmp_path / "plots" / "cov-cutoff.png").exists()
 
 
-def test_describe_script_end_to_end(tmp_path, coverage_cutoff_module):
+def test_describe_script_end_to_end(
+    tmp_path,
+    coverage_cutoff_module,
+):
     pytest.importorskip("carabiner.mpl")
-    ranked_like_table().to_csv(tmp_path / "table.tsv", sep="\t", index=False)
-    run = subprocess.run(
-        [sys.executable, str(BIN_PY / "describe.py"), "table.tsv"],
-        cwd=tmp_path, capture_output=True, text=True,
+
+    full = ranked_like_table()
+
+    orthologs = full[
+        ["ortholog_uniprot_id", "ortholog_taxon_id"]
+    ].drop_duplicates()
+
+    orthology = full.drop(
+        columns=["ortholog_taxon_id"]
     )
+
+    orthology.to_csv(
+        tmp_path / "orthology.tsv",
+        sep="\t",
+        index=False,
+    )
+
+    orthologs.to_csv(
+        tmp_path / "orthologs.tsv",
+        sep="\t",
+        index=False,
+    )
+
+    run = subprocess.run(
+        [
+            sys.executable,
+            str(BIN_PY / "describe.py"),
+            "orthology.tsv",
+            "orthologs.tsv",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+
     assert run.returncode == 0, run.stderr
-    assert (tmp_path / "plots" / "alignment-metrics.png").exists()
+
+    assert (
+        tmp_path / "plots" / "alignment-metrics.png"
+    ).exists()
 
 
 def test_importing_the_modules_has_no_side_effects(tmp_path):

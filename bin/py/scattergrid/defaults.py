@@ -18,7 +18,7 @@ LOG_VALUES = (
 scattergrid_defaults = {
     "grid_columns": list(HIST_VALUES),
     "grid_rows": ["orthology_target_coverage", "orthology_identity"],
-    "log_cols": list(LOG_VALUES),
+    "log": list(LOG_VALUES),
     "n_bins": 80,
     "scatter_opts": {
         "s": 5., 

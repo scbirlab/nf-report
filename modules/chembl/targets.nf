@@ -365,11 +365,11 @@ process FetchChemblProteins {
             fi
         fi
 
-        head -n1 chembl_proteins.tsv \
-        | cat - <(tail -n+2 chembl_targets.tsv | sort -u | sort -k1 ) \
+        head -n1 chembl_proteins.tsv \\
+        | cat - <(tail -n+2 chembl_proteins.tsv | sort -u | sort -k1 ) \\
         > chembl_proteins-sorted.tsv
-        
-        mv chembl_targets-sorted.tsv chembl_proteins.tsv
+
+        mv chembl_proteins-sorted.tsv chembl_proteins.tsv
         gzip --best chembl_proteins.tsv
 
         """

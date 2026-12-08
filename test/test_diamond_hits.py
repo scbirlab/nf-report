@@ -64,7 +64,7 @@ RANK_COLUMNS = [
     "orthology_n_forward_hits", 
     "orthology_forward_hit_limit_reached",
     "orthology_reverse_rank_uncertain", 
-    "orthology_is_best_hit", 
+    "orthology_is_best_forward_hit", 
     "orthology_is_restricted_rbh",
 ]
 
@@ -180,7 +180,7 @@ workflow {{
 
 
 def row(df, target, ortholog, **where):
-    mask = (df["target_uniprot_id"] == target) & (df["ortholog_uniprot_id"] == ortholog)
+    mask = (df["target_protein_uniprot_id"] == target) & (df["ortholog_uniprot_id"] == ortholog)
     for k, v in where.items():
         mask &= df[k] == v
     assert mask.sum() == 1, (target, ortholog, mask.sum())
@@ -190,57 +190,57 @@ def row(df, target, ortholog, **where):
 def test_raw_hit_schema(results):
     hits, _ = results
     assert list(hits.columns) == EXPECTED_COLUMNS
-    assert hits["raw_score"].dtype.kind == "i"  # integer raw scores avoid rounding ties
-    assert not hits.duplicated(["target_uniprot_id", "ortholog_uniprot_id"]).any()  # one HSP per pair
+    assert hits["orthology_raw_score"].dtype.kind == "i"  # integer raw scores avoid rounding ties
+    assert not hits.duplicated(["target_protein_uniprot_id", "ortholog_uniprot_id"]).any()  # one HSP per pair
 
 
 def test_coverage_is_coordinate_based_and_bounded(results):
     hits, _ = results
-    assert (hits["target_ortholog_coverage"] > 0).all() and (hits["target_ortholog_coverage"] <= 1).all()
-    assert (hits["ortholog_coverage"] > 0).all() and (hits["ortholog_coverage"] <= 1).all()
-    span_t = hits["aln_target_end"] - hits["aln_target_start"] + 1
-    span_o = hits["aln_ortholog_end"] - hits["aln_ortholog_start"] + 1
+    assert (hits["orthology_target_coverage"] > 0).all() and (hits["orthology_target_coverage"] <= 1).all()
+    assert (hits["orthology_ortholog_coverage"] > 0).all() and (hits["orthology_ortholog_coverage"] <= 1).all()
+    span_t = hits["orthology_aln_target_end"] - hits["orthology_aln_target_start"] + 1
+    span_o = hits["orthology_aln_ortholog_end"] - hits["orthology_aln_ortholog_start"] + 1
     # awk prints 6 significant digits, so allow for that rounding
-    assert (hits["target_ortholog_coverage"] - span_t / hits["target_length"]).abs().max() < 1e-5
-    assert (hits["ortholog_coverage"] - span_o / hits["ortholog_length"]).abs().max() < 1e-5
+    assert (hits["orthology_target_coverage"] - span_t / hits["target_protein_length"]).abs().max() < 1e-5
+    assert (hits["orthology_ortholog_coverage"] - span_o / hits["ortholog_length"]).abs().max() < 1e-5
 
     # a subject insertion makes the gapped alignment longer than the target: the old formula exceeded 1
     gapped = row(hits, "T2", "P3")
-    assert gapped["alignment_length"] / gapped["target_length"] > 1
-    assert gapped["target_ortholog_coverage"] > 0.9
+    assert gapped["orthology_alignment_length"] / gapped["target_protein_length"] > 1
+    assert gapped["orthology_target_coverage"] > 0.9
 
     # P4 lacks T3's N-terminus: the target is partly covered, the ortholog fully
     truncated = row(hits, "T3", "P4")
-    assert 0.6 < truncated["target_ortholog_coverage"] < 0.75
-    assert truncated["ortholog_coverage"] > 0.95
+    assert 0.6 < truncated["orthology_target_coverage"] < 0.75
+    assert truncated["orthology_ortholog_coverage"] > 0.95
 
 
 def test_unrelated_target_has_no_hits(results):
     hits, ranked = results
-    assert "T4" not in set(hits["target_uniprot_id"])
-    assert "T4" not in set(ranked["target_uniprot_id"])
+    assert "T4" not in set(hits["target_protein_uniprot_id"])
+    assert "T4" not in set(ranked["target_protein_uniprot_id"])
 
 
 def test_ranked_table_keeps_every_hit_and_the_schema(results):
     hits, ranked = results
     assert list(ranked.columns) == EXPECTED_COLUMNS + RANK_COLUMNS
     assert len(ranked) == len(hits)
-    assert not ranked["forward_hit_limit_reached"].any()  # uncapped
-    assert not ranked["reverse_rank_uncertain"].any()
+    assert not ranked["orthology_forward_hit_limit_reached"].any()  # uncapped
+    assert not ranked["orthology_reverse_rank_uncertain"].any()
 
 
 def test_ranks_and_restricted_reciprocity(results):
     _, ranked = results
     close, distant = row(ranked, "T1", "P1"), row(ranked, "T1", "P2")
-    assert close["forward_rank"] == 1 and distant["forward_rank"] == 2
-    assert close["is_best_hit"] and not distant["is_best_hit"]
-    assert close["raw_score"] > distant["raw_score"]
-    assert distant["forward_relative_bit_score"] < 1 == close["forward_relative_bit_score"]
+    assert close["orthology_forward_rank"] == 1 and distant["orthology_forward_rank"] == 2
+    assert close["orthology_is_best_forward_hit"] and not distant["orthology_is_best_forward_hit"]
+    assert close["orthology_raw_score"] > distant["orthology_raw_score"]
+    assert distant["orthology_forward_relative_bit_score"] < 1 == close["orthology_forward_relative_bit_score"]
     # P1 is the best hit of the human T1 AND of the mouse T5, each ranked within its own species
-    assert close["is_restricted_rbh"]
+    assert close["orthology_is_restricted_rbh"]
     mouse = row(ranked, "T5", "P1")
-    assert mouse["target_taxon_id"] == 10090 and mouse["reverse_target_rank"] == 1 and mouse["is_restricted_rbh"]
+    assert mouse["target_taxon_id"] == 10090 and mouse["orthology_reverse_rank"] == 1 and mouse["orthology_is_restricted_rbh"]
     assert close["target_taxon_id"] == 9606
     # P2's best human target is T1 but T1's best ortholog is P1: not reciprocal
-    assert row(ranked, "T1", "P2")["reverse_target_rank"] == 1
-    assert not distant["is_restricted_rbh"]
+    assert row(ranked, "T1", "P2")["orthology_reverse_rank"] == 1
+    assert not distant["orthology_is_restricted_rbh"]

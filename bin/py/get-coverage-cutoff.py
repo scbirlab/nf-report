@@ -7,7 +7,7 @@ from coverage_cutoff import find_coverage_nadir
 
 RBH_KEYS = [
     "target_taxon_id", 
-    "target_uniprot_id", 
+    "target_protein_uniprot_id", 
     "ortholog_taxon_id", 
     "ortholog_uniprot_id",
 ]
@@ -37,7 +37,7 @@ def main(full_table: str, rbh_table: str, fallback: float):
     print_err(f"{df.shape=}")
 
     logprob, (COVERAGE_CUTOFF, cutoff_y), CUTOFF_METHOD = find_coverage_nadir(
-        df["target_ortholog_coverage"].values, 
+        df["orthology_target_coverage"].values, 
         fallback=fallback,
     )
     print_err(f"{COVERAGE_CUTOFF=} ({CUTOFF_METHOD})")
@@ -74,7 +74,7 @@ def main(full_table: str, rbh_table: str, fallback: float):
 
     ## Plot full grid of interactions
     scattergrid_kwargs = scattergrid_defaults | {
-        "grid_rows": ["target_ortholog_coverage", "target_ortholog_identity"],
+        "grid_rows": ["orthology_target_coverage", "orthology_identity"],
     }
     
     df_sampled = subsample(
@@ -90,7 +90,7 @@ def main(full_table: str, rbh_table: str, fallback: float):
 
     ## Plot smaller grid of interactions
     for _x, ax in zip(HIST_VALUES, axes[0]):
-        if _x == "target_ortholog_coverage":
+        if _x == "orthology_target_coverage":
             plotf = ax.axvline
             if logprob is not None:
                 ax.plot(
@@ -117,7 +117,7 @@ def main(full_table: str, rbh_table: str, fallback: float):
     )
 
     for _x, ax in zip(HIST_VALUES, axes[0]):
-        plotf = ax.axvline if _x == "target_ortholog_coverage" else ax.axhline
+        plotf = ax.axvline if _x == "orthology_target_coverage" else ax.axhline
         plotf(COVERAGE_CUTOFF, color="lightgrey")
     figsave(fig, "cov-cutoff-rbh", df=rbh_sampled)
 
