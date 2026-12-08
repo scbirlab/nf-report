@@ -16,3 +16,5 @@ work/
 *.html
 *.requirements.txt
 *.log
+__pycache__/
+*.py[cod]

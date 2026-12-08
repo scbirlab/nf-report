@@ -1,9 +1,9 @@
-process fetch_taxonkit_db {
+process TaxonkitDB {
 
     tag "${url}"
 
     publishDir( 
-        "${params.outputs}/taxonkit", 
+        "${params.outputs}/taxonomy/taxonkit", 
         mode: 'copy',
     )
 
@@ -28,19 +28,21 @@ process fetch_taxonkit_db {
 }
 
 
-process fetch_taxonomic_ranks {
+process TaxonRanks {
 
     tag "${table}"
 
     publishDir( 
-        "${params.outputs}/taxonkit", 
+        "${params.outputs}/taxonomy/taxonkit",
         mode: 'copy',
+        saveAs: { v -> "${args.dir}/${v}" }
+
     )
 
     input:
     tuple path( table ), path( taxonkit_db )
-    val column
-
+    val args
+    
     output:
     path "taxonomy.csv"
 
@@ -48,10 +50,10 @@ process fetch_taxonomic_ranks {
     """
     set -euox pipefail
 
-    tax_id_col=\$(head -n1 "${table}" | tr , \$'\\n' | grep -nxF "${column}" | cut -d: -f1)
+    tax_id_col=\$(head -n1 "${table}" | tr ${args.sep} \$'\\n' | grep -nxF "${args.col}" | cut -d: -f1)
 
     head -n1 "${table}" \
-    | awk -F, -v OFS=, -v col="\$tax_id_col" '
+    | awk -F${args.sep} -v OFS=, -v col="\$tax_id_col" '
         { 
             print \$col, "domain", "kingdom", "phylum", "class", "order", "family", "genus", "species", "subspecies", "strain"
         }
@@ -59,7 +61,7 @@ process fetch_taxonomic_ranks {
     > "taxonomy.csv"
 
     tail -n+2 "${table}" \
-    | cut -f"\$tax_id_col" -d, \
+    | cut -f"\$tax_id_col" -d${args.sep} \
     | sort -u -n \
     | taxonkit reformat \
         --data-dir "${taxonkit_db}" \

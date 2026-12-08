@@ -1,0 +1,11 @@
+unichem_source_id	unichem_source_name	unichem_source_is_vendor
+2	drugbank	FALSE
+7	chebi	FALSE
+9	zinc	TRUE
+10	emolecules	TRUE
+15	surechembl	FALSE
+20	selleck	TRUE
+22	pubchem	FALSE
+23	mcule	TRUE
+28	molport	TRUE
+31	bindingdb	FALSE

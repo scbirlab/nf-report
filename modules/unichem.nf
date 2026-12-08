@@ -1,0 +1,191 @@
+process UniChemReferences {
+
+    tag "${unichem_db}"
+
+    publishDir(
+        "${params.outputs}/compounds",
+        mode: 'copy',
+    )
+
+    input:
+    path table
+    path unichem_db
+
+    output:
+    path "references.tsv.gz"
+
+    script:
+    """
+    set -euox pipefail
+
+    duckdb -bail :memory: << 'EOF'
+
+    SET threads = ${task.cpus};
+
+    CREATE TEMP VIEW entries AS 
+        SELECT
+            r.molecule_chembl_id,
+            CAST(
+                regexp_extract(
+                    r.filename,
+                    'src1src([0-9]+)[.]txt[.]gz',
+                    1
+                ) AS INTEGER
+            ) AS unichem_source_id,
+            r.unichem_source_compound_id
+
+        FROM read_csv(
+            '${unichem_db}/src1src*.txt.gz',
+            delim = '\\t',
+            header = false,
+            skip = 1,
+            auto_detect = false,
+            quote = '',
+            filename = true,
+            columns = {
+                'molecule_chembl_id': 'VARCHAR',
+                'unichem_source_compound_id': 'VARCHAR'
+            }
+        ) AS r;
+
+    CREATE TEMP VIEW sources AS
+        SELECT
+            unichem_source_id,
+            unichem_source_name,
+            unichem_source_is_vendor
+        FROM read_csv(
+            '${unichem_db}/sources.tsv',
+            delim = '\\t',
+            header = true
+        );
+
+    CREATE TEMP VIEW molecules AS
+        SELECT DISTINCT molecule_chembl_id
+        FROM (
+            SELECT UNNEST([
+                molecule_chembl_id,
+                molecule_parent_chembl_id
+            ]) AS molecule_chembl_id
+            FROM read_csv(
+                '${table}',
+                delim = '\\t',
+                header = true,
+                all_varchar = true
+            )
+        )
+        WHERE molecule_chembl_id IS NOT NULL;
+
+    COPY (
+        SELECT DISTINCT
+            entries.molecule_chembl_id AS molecule_chembl_id,
+            entries.unichem_source_id AS unichem_source_id,
+            s.unichem_source_name AS unichem_source_name,
+            s.unichem_source_is_vendor AS unichem_source_is_vendor,
+            entries.unichem_source_compound_id AS unichem_source_compound_id
+        FROM entries
+        SEMI JOIN molecules AS m
+            USING (molecule_chembl_id)
+        LEFT JOIN sources AS s
+            ON s.unichem_source_id = entries.unichem_source_id
+        WHERE entries.unichem_source_compound_id IS NOT NULL
+        ORDER BY
+            entries.molecule_chembl_id,
+            entries.unichem_source_id,
+            entries.unichem_source_compound_id
+
+    ) TO 'references.tsv.gz' (
+        HEADER,
+        DELIMITER '\\t',
+        COMPRESSION GZIP
+    );
+
+    EOF
+    """
+
+}
+
+
+process VendorCounts {
+
+    stageInMode 'link'
+
+    publishDir(
+        "${params.outputs}/tables",
+        mode: 'copy',
+    )
+
+    input:
+    path molecules
+    path references
+
+    output:
+    path "molecules.tsv.gz"
+
+    script:
+    """
+    set -euox pipefail
+
+    duckdb -bail :memory: << 'EOF'
+
+    SET threads = ${task.cpus};
+
+    CREATE TEMP VIEW molecules AS
+        SELECT *
+        FROM read_csv(
+            '${molecules}',
+            delim = '\\t',
+            header = true,
+            all_varchar = true
+        );
+
+    CREATE TEMP VIEW vendor_counts AS
+        SELECT
+            molecule_chembl_id,
+            COUNT(DISTINCT unichem_source_id) AS n_sources,
+            COUNT(*) AS n_references
+        FROM read_csv(
+            '${references}',
+            delim = '\\t',
+            header = true,
+            all_varchar = true
+        )
+        WHERE unichem_source_is_vendor::BOOLEAN IS TRUE
+        GROUP BY molecule_chembl_id;
+
+    COPY (
+        SELECT
+            m.*,
+
+            COALESCE(v.n_sources, 0)
+                AS molecule_n_vendor_sources,
+            COALESCE(v.n_references, 0)
+                AS molecule_n_vendor_references,
+
+            CASE WHEN m.molecule_parent_chembl_id IS NOT NULL
+                THEN COALESCE(p.n_sources, 0)
+            END AS molecule_parent_n_vendor_sources,
+
+            CASE WHEN m.molecule_parent_chembl_id IS NOT NULL
+                THEN COALESCE(p.n_references, 0)
+            END AS molecule_parent_n_vendor_references
+
+        FROM molecules AS m
+
+        LEFT JOIN vendor_counts AS v
+            ON m.molecule_chembl_id = v.molecule_chembl_id
+
+        LEFT JOIN vendor_counts AS p
+            ON m.molecule_parent_chembl_id = p.molecule_chembl_id
+
+        ORDER BY m.molecule_chembl_id
+
+    ) TO 'molecules.tsv.gz' (
+        HEADER,
+        DELIMITER '\\t',
+        COMPRESSION GZIP
+    );
+
+    EOF
+    """
+
+}

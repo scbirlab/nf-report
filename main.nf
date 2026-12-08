@@ -62,6 +62,8 @@ log.info pipeline_title + """\
       min. LOEUF           : ${params.min_loeuf}
       min. ID              : ${params.min_identity}
       min. coverage        : ${params.min_coverage}
+      DIAMOND e-value      : ${params.diamond_evalue}
+      DIAMOND max. hits    : ${params.diamond_max_hits} (0 = uncapped)
       batch size           : ${params.batch_size}
       fetch inhibitors?    : ${params.inhibitors}
    output                  : ${params.outputs}
@@ -78,30 +80,15 @@ log.info pipeline_title + """\
 
 // load modules
 include { 
-   chembl_status;
-   fetch_chembl_compound_mechanisms;
-   fetch_chembl_inhibitors;
-   fetch_chembl_targets;
-   fetch_pubchem_id;
-   fetch_target_taxonomy;
-   fetch_vendors;
-} from './modules/chembl.nf'
-include { 
-   fetch_chembl_tox;
-} from './modules/chembl-tox.nf'
-include { 
-   make_diamond_db;
-   diamond_blastp;
-} from './modules/diamond.nf'
-include { 
-   fetch_gnomad_constraints;
-} from './modules/gnomad.nf'
+   ChemblTox;
+} from './modules/chembl/tox.nf'
+
 include { 
    factorise_nmf;
 } from './modules/nmf.nf'
 include { 
-   describe;
-   find_coverage_cutoff;
+   SummarizeOrthology;
+   FindCoverageCutoff;
 } from './modules/orthology.nf'
 include { 
    describe_provenance;
@@ -111,354 +98,283 @@ include {
    silhouette_nmf;
 } from './modules/silhouette.nf'
 include { 
-   fetch_taxonkit_db;
-   fetch_taxonomic_ranks;
-} from './modules/taxonkit.nf'
-include { 
    umaps_of_rbh_matrix;
    umaps_of_rbh_nmf;
 } from './modules/umap.nf'
 include { 
-   fetch_fastas_from_organism_id;
-   fetch_fastas_from_uniprot_ids;
-   fetch_species_gene_names;
-} from './modules/uniprot.nf'
-include { 
-   stack_tables;
-   stack_tables as stack_tables2;
-   stack_tables as stack_tables3;
-   stack_tables as stack_tables4;
+   StackTables;
+   StackTables as stack_tables2;
+   StackTables as stack_tables3;
+   StackTables as stack_tables4;
+   StackTables as stack_tables5;
    filter_target_list;
    make_rbh_matrix;
    merge_tox_gnomad;
-   merge_tables;
-   merge_tables as merge_tables2;
-   merge_tables as merge_tables3;
-   merge_tables as merge_tables4;
+   MergeTables;
+   MergeTables as merge_tables2;
+   MergeTables as merge_tables3;
+   MergeTables as merge_tables4;
 } from './modules/utils.nf'
 
+include {
+   Setup;
+} from './workflows/setup.nf'
+include {
+   TargetInfo;
+} from './workflows/targets.nf'
+include {
+   Orthology;
+} from './workflows/orthology.nf'
+include {
+   OrthologSeqs;
+   OrthologInfo;
+} from './workflows/orthologs.nf'
+include {
+   OrthologTaxonomy;
+   TargetTaxonomy;
+} from './workflows/taxonomy.nf'
+include {
+   CompoundInfo;
+   InteractionInfo;
+} from './workflows/compounds.nf'
 
 
 workflow {
 
-   if ( !params.chembl_db ) {
-      chembl_status(
-         Channel.of( workflow.start )
-      )
-      chembl_status.out.version
-         .first()
-         .set { chembl_version }
-   } else {
-      Channel.value( file( params.chembl_db ).simpleName )
-         .set { chembl_version }
-   }
+   setup = Setup()
 
-   Channel.value( 
-      params.chembl_db 
-      ? file( params.chembl_db, checkIfExists: true ) 
-      : file( "${projectDir}/assets/placeholder" )  // must exist: some processes stage it with stageInMode 'link'
-   )
-      .set { chembl_db }
-
-   Channel.value( params.chembl_url )
-      .set { chembl_url }
-
-   if ( params.sample_sheet ) {
-
-      Channel.fromPath( 
-         params.sample_sheet,
-         checkIfExists: true, 
-      )
-         .set { sample_sheet_ch }
-         
-
-   }
-
-   else {
-
-      // One element, so header and row cannot be re-ordered by collectFile
-      Channel.of( "organism_id\n${params.organism_id}\n" )
-         .collectFile( 
-            name: "sample-sheet.csv", 
-            storeDir: "${params.outputs}/sample-sheet",
-         )
-         .set { sample_sheet_ch }
-
-   }
-
-   sample_sheet_ch
-      .splitCsv( header: true )
-      .set { sample_rows }
-
-   fetch_taxonkit_db(
-      Channel.of( params.taxonkit_db_url ),
+   ortholog_tax_ch = OrthologTaxonomy(
+      setup.sample_sheet_ch,
+      setup.taxonkit_db,
    )
 
-   fetch_taxonomic_ranks(
-      sample_sheet_ch.combine( fetch_taxonkit_db.out ),
-      Channel.value( "organism_id" ),
+   target_tax_ch = TargetTaxonomy(
+      setup.chembl_url,
+      setup.chembl_version,
+      setup.chembl_db,
+      setup.taxonkit_db,
    )
 
-   fetch_target_taxonomy(
-      chembl_url,
-      chembl_version,
-      chembl_db,
-   )
-   fetch_chembl_targets(
-      chembl_url,
-      chembl_version,
-      chembl_db,
-   )  
-   fetch_gnomad_constraints(
-      Channel.of( params.gnomad_version ),
+   targets = TargetInfo(
+      setup.chembl_url,
+      setup.chembl_version,
+      setup.chembl_db,
    )
 
    if ( !params.test && params.fetch_tox ) {
 
-      fetch_chembl_tox(
-         chembl_url,
+      ChemblTox(
+         setup.chembl_url,
          Channel.value( params.tox_cell_lines ),
-         chembl_version,
-         chembl_db,
+         setup.chembl_version,
+         setup.chembl_db,
       )
 
       merge_tox_gnomad(
-         fetch_chembl_targets.out
-            .map { v -> v[-1] },
-         fetch_chembl_tox.out.main,
-         fetch_gnomad_constraints.out,
+         targets.targets,
+         targets.proteins,
+         ChemblTox.out.main,
+         setup.gnomad,
          Channel.value( "inner" ),
       )
       
    }
 
-   fetch_chembl_targets.out
-      .map { it[-1] }
-      .splitCsv( 
-         header: true, 
-         elem: 0,
-         sep: '\t',
-      )
-      // targets without a UniProt accession stay in the ChEMBL table but cannot be queried for sequences
-      .filter { v -> v.target_uniprot_id && v.target_uniprot_id != 'NA' }
-      .map { v -> tuple( v.target_uniprot_id, v.target_chembl_id ) }
-      .unique()
-      .set { id_to_uniprot_to_chembl }
-   
-   ( params.test ? id_to_uniprot_to_chembl.take(100) : id_to_uniprot_to_chembl )
-      .map { it[0] }
-      .unique()
-      .toSortedList()
-      .flatten()
-      .buffer( 
-         size: Math.min( params.batch_size, 100 ), 
-         remainder: true,
-      )
-      | fetch_fastas_from_uniprot_ids
-   
-   fetch_fastas_from_uniprot_ids.out.fasta
-      .collectFile( 
-         name: "canonical-targets.fasta.gz", 
-         storeDir: "${params.outputs}/target-sequences",
-      )
-      .set { uniprot_fastas }
-
-   sample_rows
-      .map { v -> tuple( v.organism_id.toString(), v.organism_id ) }
-      .unique()
-      | fetch_fastas_from_organism_id  // Organism ID, FASTAs gz
-      | make_diamond_db
-
-   make_diamond_db.out
-      .combine( uniprot_fastas )
-      | diamond_blastp
-
-   merge_tables(
-      diamond_blastp.out.data
-         .combine( 
-            fetch_chembl_targets.out
-               .map { v -> v[-1] }, 
-         ),
-      Channel.value( "inner" ),
-      Channel.value( false ),
-      Channel.value( false ),
+   ortholog_seq_ch = OrthologSeqs(
+      setup.sample_sheet_ch,
    )
 
-   merge_tables2(
-      merge_tables.out
-         .combine( fetch_gnomad_constraints.out ),
-      Channel.value( "left" ),
-      Channel.value( "targets/tables" ),
-      Channel.value( "target_list.tsv" ),
+   orthology_ch = Orthology(
+      targets.targets,
+      targets.proteins,
+      ortholog_seq_ch,
    )
-      | set { target_lists }
-   
-   fetch_species_gene_names(
-      target_lists
-         .combine( fetch_target_taxonomy.out ),
-      Channel.value( "ortholog_uniprot_id" ),
+
+   orthologs = OrthologInfo(
+      orthology_ch,
+      ortholog_seq_ch,
    )
-   stack_tables4(
-      fetch_species_gene_names.out
-         .map { tuple( "_all", it[1] ) }
-         .groupTuple( by: 0 ),
-      Channel.value( "targets" ),
-      Channel.value( "tsv" ),
-   ) 
-      | describe
-
-   stack_tables4.out
-      .combine( fetch_taxonomic_ranks.out )
-      | make_rbh_matrix
-
-   make_rbh_matrix.out.matrix
-      | factorise_nmf
-
-   factorise_nmf.out.factors
-      .combine(make_rbh_matrix.out.row_data, by: 0)
-      .combine(make_rbh_matrix.out.col_data, by: 0)
-      | (
-         umaps_of_rbh_nmf
-         & silhouette_nmf
-      )
-
-   make_rbh_matrix.out.matrix
-      .combine(make_rbh_matrix.out.row_data, by: 0)
-      .combine(make_rbh_matrix.out.col_data, by: 0)
-      | (
-         umaps_of_rbh_matrix 
-         & silhouette
-      )
-
-   stack_tables4.out
-      .combine( make_rbh_matrix.out.table, by: 0 )
-      | find_coverage_cutoff
-
-   stack_tables4.out
-      .combine( find_coverage_cutoff.out.cutoff, by: 0 )
-      .combine( fetch_taxonomic_ranks.out )
-      | describe_provenance
 
    if ( params.inhibitors ) {
 
-      fetch_species_gene_names.out
-         .combine( find_coverage_cutoff.out.cutoff.map { v -> v[1] } )
-         .set { all_targets }
-      filter_target_list(
-         all_targets,
-         Channel.value( params.min_loeuf ),
-         Channel.value( params.min_identity ),
-      )   
-
-      filter_target_list.out
-         .splitCsv( header: true, sep: '\t', elem: 1 )
-         .map { v -> tuple( v[1].target_accession.split("\\|")[1], v[0] ) }  // uniprot_id, ID
-         .unique()
-         .combine( id_to_uniprot_to_chembl, by: 0 )  // uniprot_id, ID, chembl_id
-         .map { v -> tuple( v[1], v[-1] ) }  // ID, chembl_id
-         .unique()
-         .map { v -> v[-1] }
-         .unique()
-         .set { chembl_targets_conserved }
-
-      ( params.test ? chembl_targets_conserved.take(3) : chembl_targets_conserved )
-         .toSortedList()
-         .flatten()
-         .buffer( 
-            size: params.batch_size, 
-            remainder: true,
-         )
-         .set { query_targets }
-
-      fetch_chembl_inhibitors(
-         query_targets,
-         chembl_url,
-         chembl_version,
-         chembl_db,
-         Channel.value( params.min_pchembl ),
+      interaction_ch = InteractionInfo(
+         targets.proteins,
+         orthology_ch,
+         setup.chembl_url,
+         setup.chembl_version,
+         setup.chembl_db,
       )
-
-      fetch_chembl_compound_mechanisms(
-         chembl_url,
-         chembl_version,
-         chembl_db,
+      compound_ch = CompoundInfo(
+         interaction_ch,
+         setup.chembl_url,
+         setup.chembl_version,
+         setup.chembl_db,
+         setup.unichem_db,
       )
-
-      stack_tables(
-         fetch_chembl_inhibitors.out
-            .map { v -> tuple( "all", v[-1] ) }
-            .groupTuple( by: 0 ),
-         Channel.value( false ),
-         Channel.value( false ),
-      )
-      stack_tables.out
-         .map { v -> v[-1] }
-         .tap { inhibitor_table }
-         .splitCsv( 
-            header: true, 
-            sep: '\t', 
-            elem: 1, 
-            by: 1,
-         )
-         .set { inhibitors }
-
-      ( params.test ? inhibitors.take(3) : inhibitors )
-         .map { v -> tuple( v.target_chembl_id, v.molecule_chembl_id ) }
-         .set { inhibitors_by_target }
-
-      fetch_pubchem_id(
-         inhibitors_by_target
-            .map { v -> v[-1] }
-            .toSortedList()
-            .flatten()
-            .buffer( 
-               size: Math.min( params.batch_size, ( params.test ? 10 : 1000 ) ), 
-               remainder: true,
-            ),
-         chembl_url,
-         chembl_version,
-         chembl_db,
-      )
-         | fetch_vendors
-
-      stack_tables2(
-         fetch_vendors.out
-            .map { v -> tuple( "all", v[1] ) }
-            .unique()
-            .groupTuple( by: 0 ) , // mol chembl id, target chembl id
-         Channel.value( false ),
-         Channel.value( false ),
-      )
-
-      stack_tables2.out
-         .combine( inhibitor_table )
-         .set { inhib_to_target }
-
-      merge_tables3(
-         inhib_to_target,
-         Channel.value( "inner" ),
-         Channel.value( false ),
-         Channel.value( false ),
-      )
-      merge_tables4(
-         fetch_species_gene_names.out
-            .combine(
-               merge_tables3.out,
-               by: 0,
-            ),
-         Channel.value( "inner" ),
-         Channel.value( "inhibitors-with-targets" ),
-         Channel.value( "tsv" ),
-      )
-
-      stack_tables3(
-         merge_tables3.out
-            .groupTuple( by: 0 ),
-         Channel.value( "inhibitors" ),
-         Channel.value( "tsv" ),
-      )
-
+      
    }
+
+   // SummarizeOrthology(
+   //    RankHits.out.collect { v -> v[-1] }
+   //       .combine(
+   //          OrthologInfo.out.collect { v -> v[-1] },
+   //       ),
+   // )
+
+   // stack_tables4.out
+   //    .combine( TaxonRanks.out )
+   //    | make_rbh_matrix
+
+   // make_rbh_matrix.out.matrix
+   //    | factorise_nmf
+
+   // factorise_nmf.out.factors
+   //    .combine(make_rbh_matrix.out.row_data, by: 0)
+   //    .combine(make_rbh_matrix.out.col_data, by: 0)
+   //    | (
+   //       umaps_of_rbh_nmf
+   //       & silhouette_nmf
+   //    )
+
+   // make_rbh_matrix.out.matrix
+   //    .combine(make_rbh_matrix.out.row_data, by: 0)
+   //    .combine(make_rbh_matrix.out.col_data, by: 0)
+   //    | (
+   //       umaps_of_rbh_matrix 
+   //       & silhouette
+   //    )
+
+   // FindCoverageCutoff(
+   //    stack_tables4.out
+   //       .combine( make_rbh_matrix.out.table, by: 0 ),
+   //    Channel.value( params.coverage_cutoff_fallback ),
+   // )
+
+   // stack_tables4.out
+   //    .combine( FindCoverageCutoff.out.cutoff, by: 0 )
+   //    .combine( TaxonRanks.out )
+   //    | describe_provenance
+
+   // if ( params.inhibitors ) {
+
+   //    fetch_species_gene_names.out
+   //       .combine( FindCoverageCutoff.out.cutoff.map { v -> v[1] } )
+   //       .set { all_targets }
+   //    filter_target_list(
+   //       all_targets,
+   //       Channel.value( params.min_loeuf ),
+   //       Channel.value( params.min_identity ),
+   //    )   
+
+   //    filter_target_list.out
+   //       .splitCsv( header: true, sep: '\t', elem: 1 )
+   //       .map { v -> tuple( v[1].target_accession.split("\\|")[1], v[0] ) }  // uniprot_id, ID
+   //       .unique()
+   //       .combine( id_to_uniprot_to_chembl, by: 0 )  // uniprot_id, ID, chembl_id
+   //       .map { v -> tuple( v[1], v[-1] ) }  // ID, chembl_id
+   //       .unique()
+   //       .map { v -> v[-1] }
+   //       .unique()
+   //       .set { chembl_targets_conserved }
+
+   //    ( params.test ? chembl_targets_conserved.take(3) : chembl_targets_conserved )
+   //       .toSortedList()
+   //       .flatten()
+   //       .buffer( 
+   //          size: params.batch_size, 
+   //          remainder: true,
+   //       )
+   //       .set { query_targets }
+
+   //    fetch_chembl_inhibitors(
+   //       query_targets,
+   //       chembl_url,
+   //       chembl_version,
+   //       chembl_db,
+   //       Channel.value( params.min_pchembl ),
+   //    )
+
+   //    FetchChemblMechanisms(
+   //       chembl_url,
+   //       chembl_version,
+   //       chembl_db,
+   //    )
+
+   //    StackTables(
+   //       fetch_chembl_inhibitors.out
+   //          .map { v -> tuple( "all", v[-1] ) }
+   //          .groupTuple( by: 0 ),
+   //       Channel.value( false ),
+   //       Channel.value( false ),
+   //    )
+   //    StackTables.out
+   //       .map { v -> v[-1] }
+   //       .tap { inhibitor_table }
+   //       .splitCsv( 
+   //          header: true, 
+   //          sep: '\t', 
+   //          elem: 1, 
+   //          by: 1,
+   //       )
+   //       .set { inhibitors }
+
+   //    ( params.test ? inhibitors.take(3) : inhibitors )
+   //       .map { v -> tuple( v.target_chembl_id, v.molecule_chembl_id ) }
+   //       .set { inhibitors_by_target }
+
+   //    fetch_pubchem_id(
+   //       inhibitors_by_target
+   //          .map { v -> v[-1] }
+   //          .toSortedList()
+   //          .flatten()
+   //          .buffer( 
+   //             size: Math.min( params.batch_size, ( params.test ? 10 : 1000 ) ), 
+   //             remainder: true,
+   //          ),
+   //       chembl_url,
+   //       chembl_version,
+   //       chembl_db,
+   //    )
+   //       | fetch_vendors
+
+   //    stack_tables2(
+   //       fetch_vendors.out
+   //          .map { v -> tuple( "all", v[1] ) }
+   //          .unique()
+   //          .groupTuple( by: 0 ) , // mol chembl id, target chembl id
+   //       Channel.value( false ),
+   //       Channel.value( false ),
+   //    )
+
+   //    stack_tables2.out
+   //       .combine( inhibitor_table )
+   //       .set { inhib_to_target }
+
+   //    merge_tables3(
+   //       inhib_to_target,
+   //       Channel.value( "inner" ),
+   //       Channel.value( false ),
+   //       Channel.value( false ),
+   //    )
+   //    merge_tables4(
+   //       fetch_species_gene_names.out
+   //          .combine(
+   //             merge_tables3.out,
+   //             by: 0,
+   //          ),
+   //       Channel.value( "inner" ),
+   //       Channel.value( "inhibitors-with-targets" ),
+   //       Channel.value( "tsv" ),
+   //    )
+
+   //    stack_tables3(
+   //       merge_tables3.out
+   //          .groupTuple( by: 0 ),
+   //       Channel.value( "inhibitors" ),
+   //       Channel.value( "tsv" ),
+   //    )
+
+   // }
    
 
 }

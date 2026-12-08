@@ -1,13 +1,11 @@
-process fetch_fastas_from_organism_id {
+include { user_agent } from './snippets.nf'
 
-   errorStrategy { task.exitStatus == 35 ? 'retry' : ( task.exitStatus in [45, 46] ? 'ignore' : 'terminate') }  // sometimes UniProt fails to respond or rate-limits
-   maxRetries 3
-   time '1h'
+process UniProtFASTAFromTaxonID {
 
    tag "${id}"
 
    publishDir( 
-      "${params.outputs}/proteome-sequences", 
+      "${params.outputs}/organisms/sequences", 
       mode: 'copy',
       saveAs: { "${organism_id}.fasta.gz" }
    )
@@ -22,16 +20,13 @@ process fetch_fastas_from_organism_id {
    """
    set -eox pipefail
 
-   UA='scbirlab-nf-report/0.4 (+https://scbirlab.org)'
-
-   # Back off on retries (UniProt rate-limits with HTTP 429)
-   sleep \$(( (${task.attempt} - 1) * 30 ))
-
    # Prints the first proteome ID of the given type, or nothing if there is none.
    # Returns 2 if UniProt could not be reached or returned an error.
    function get_proteome_id() {
       # -o (not stdout) so that a retry rewrites the file instead of appending to a partial body
-      curl -sS --fail --retry 3 --retry-delay 5 -A "\$UA" -o proteome-search.json \
+      curl -sS --fail --retry 3 --retry-delay 5 \\
+         ${user_agent()} \\
+         -o proteome-search.json \\
          "https://rest.uniprot.org/proteomes/search?query=(taxonomy_id:${organism_id})&format=json" \
       || return 2
       jq -r --arg type "\$1 proteome" '
@@ -65,7 +60,7 @@ process fetch_fastas_from_organism_id {
    function try_fetch() {
       local status
       # on connection failure curl exits non-zero but -w has already printed 000
-      status=\$(curl -s -A "\$UA" -o "\$2" -w '%{http_code}' "\$1") || status=000
+      status=\$(curl -s ${user_agent()} -o "\$2" -w '%{http_code}' "\$1") || status=000
       case "\$status" in
          200)
             [ -s "\$2" ] || return 1
@@ -151,9 +146,6 @@ process fetch_fastas_from_uniprot_ids {
 
    tag "${id[0]}...${id[-1]}"
 
-   errorStrategy 'retry'
-   maxRetries 2
-
    publishDir( 
       "${params.outputs}/sequences", 
       mode: 'copy',
@@ -178,8 +170,9 @@ EOF_IDS
    sort -u requested.txt > requested.sorted.txt
 
    # --fail makes HTTP errors a non-zero exit, so errorStrategy 'retry' actually applies
-   curl -sS --fail --retry 3 --retry-delay 5 --header 'Accept:text/x-fasta' -A 'scbirlab-nf-report/0.4 (+https://scbirlab.org; contact: eachan.johnson@crick.ac.uk)' \
-      -o proteins.fasta \
+   curl -sS --fail --retry 3 --retry-delay 5 --header 'Accept:text/x-fasta' \\
+      ${user_agent()} \\
+      -o proteins.fasta \\
       'https://www.ebi.ac.uk/proteins/api/proteins?offset=0&size=-1&accession=${id.join(',')}'
 
    # The API silently omits accessions it does not know (obsolete, demerged, isoforms),
@@ -231,25 +224,23 @@ EOF_IDS
 
 }
 
-process fetch_species_gene_names {
+process OrthologInfo {
 
    tag "${id}:${column}"
    stageInMode 'link'
-   errorStrategy { task.exitStatus == 35 && task.attempt <= task.maxRetries ? 'retry' : 'terminate' }  // 35 = transient network failure (retry); anything else, or retries exhausted, stops the run rather than silently dropping an organism
-   maxRetries 2
 
    publishDir( 
-      "${params.outputs}/targets/tables", 
+      "${params.outputs}/tables/orthologs", 
       mode: 'copy',
-      saveAs: { "${id}.${it}" },
+      saveAs: { "ortholog_taxon_id=${id}/${it}" },
    )
 
    input:
-   tuple val( id ), path( table ), path( taxon_table )
+   tuple val( id ), path( table ), path( sequences )
    val column
 
    output:
-   tuple val( id ), path( 'targets.tsv.gz' )
+   tuple val( id ), path( 'orthologs.tsv.gz' )
 
    script:
    """
@@ -274,14 +265,13 @@ process fetch_species_gene_names {
    grep -vE '^UPI[0-9A-Fa-f]{10}\$' all_ids.txt > uniprotkb_ids.txt || true
    split -l50 uniprotkb_ids.txt 'ids_'
 
-   printf '${column}\\tortholog_target_name\\tortholog_target_locus\\tortholog_target_protein_name\\tortholog_name_source_db\\tortholog_name_source_id\\tgene_name_source\\n' \
+   printf '${column}\\tortholog_name\\tortholog_locus\\tortholog_protein_name\\tortholog_name_source_db\\tortholog_name_source_id\\tgene_name_source\\n' \
    > targets0.tsv
 
    url='https://www.ebi.ac.uk/proteins/api/proteins'
    uniparc_url='https://www.ebi.ac.uk/proteins/api/uniparc/upi'
    base_query='offset=0&size=-1'
    header='Accept:application/json'
-   ua='scbirlab-nf-report/0.4 (+https://scbirlab.org; contact: eachan.johnson@crick.ac.uk)'
 
    # --- UniProtKB accessions ---
    if ls ids_* 1> /dev/null 2>&1
@@ -289,7 +279,8 @@ process fetch_species_gene_names {
       for f in ids_*
       do
          these_ids=\$(tr \$'\\n' , < "\$f")
-         status=\$(curl -sS --retry 3 --retry-delay 5 --header "\$header" -A "\$ua" \
+         status=\$(curl -sS --retry 3 --retry-delay 5 --header "\$header" \\
+            ${user_agent()} \\
             -o response.json -w '%{http_code}' \
             "\${url}?\${base_query}&accession=\${these_ids}") || status=000
          case "\$status" in
@@ -324,7 +315,9 @@ process fetch_species_gene_names {
          local out="uniparc_rows/\${upi}.tsv"
          local resp="uniparc_rows/\${upi}.json"
          local status
-         status=\$(curl -sS --retry 3 --retry-delay 5 --header "\$header" -A "\$ua" \
+         status=\$(curl -sS --retry 3 --retry-delay 5 \\
+            --header "\$header" \\
+            ${user_agent()} \\
             -o "\$resp" -w '%{http_code}' "\${uniparc_url}/\${upi}?rfTaxId=${id}") || status=000
          case "\$status" in
             200) ;;
@@ -389,32 +382,71 @@ process fetch_species_gene_names {
       cat uniparc_rows/*.tsv >> targets0.tsv
    fi
 
+   zcat "${sequences}" \\
+   | awk -v OFS='\\t' '
+      BEGIN {
+         print "ortholog_uniprot_id", "ortholog_sequence"
+      }
+      /^>/ {
+         if (id != "")
+            print id, seq
+
+         n = split(substr(\$1, 2), parts, "|")
+         id = (n >= 2 && parts[2] != "") ? parts[2] : parts[1]
+         seq = ""
+         next
+      }
+      {
+         seq = seq \$0
+      }
+      END {
+         if (id != "")
+            print id, seq
+      }
+   ' \\
+   > ortholog_sequences.tsv
+
    python -c '
    import pandas as pd
    import numpy as np
+
+   df = pd.read_csv("${table}", sep="\\t")
    (
-      pd.read_csv("${taxon_table}", sep="\\t")
-      .merge(
-         pd.read_csv("${table}", sep="\\t"),
-      )
+      df
+      .drop(columns=[
+         col for col in df
+         if col.startswith((
+            "target_protein_", 
+            "orthology_",
+            "target_taxon_id",
+         ))
+      ])
+      .drop_duplicates()
       .merge(
          pd.read_csv("targets0.tsv", sep="\\t"),
          how="left",
+         validate="one_to_one",
       )
       .drop_duplicates()
       .assign(
          ortholog_taxon_id="${id}",
-         target_is_human=lambda x: x["target_taxon_id"] == 9606, 
-         target_is_bacteria=lambda x: x["target_taxon_l1"] == "Bacteria",
-         ortholog_target_name=lambda x: np.where(
-               x["ortholog_target_name"].isna(), 
-               x["ortholog_target_locus"], 
-               x["ortholog_target_name"],
+         ortholog_name=lambda x: np.where(
+               x["ortholog_name"].isna(), 
+               x["ortholog_locus"], 
+               x["ortholog_name"],
          ),
       )
-      .to_csv("targets.tsv.gz", sep="\\t", index=False)
+      .merge(
+         pd.read_csv("ortholog_sequences.tsv", sep="\\t"),
+         how="left",
+         validate="one_to_one",
+      )
+      .drop_duplicates()
+      .to_csv("orthologs.tsv.gz", sep="\\t", index=False)
    )
    '
+
+   rm ortholog_sequences.tsv targets0.tsv
 
    """
 
