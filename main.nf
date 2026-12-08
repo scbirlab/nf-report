@@ -148,7 +148,7 @@ workflow {
       setup.taxonkit_db,
    )
 
-   ortholog_tax_ch = TargetTaxonomy(
+   target_tax_ch = TargetTaxonomy(
       setup.chembl_url,
       setup.chembl_version,
       setup.chembl_db,

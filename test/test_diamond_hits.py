@@ -35,16 +35,37 @@ pytestmark = pytest.mark.skipif(
 
 AMINO_ACIDS = "ACDEFGHIKLMNPQRSTVWY"
 EXPECTED_COLUMNS = [
-    "target_uniprot_id", "ortholog_uniprot_id", "target_accession", "ortholog_accession",
-    "target_length", "ortholog_length", "alignment_length", "target_ortholog_identity",
-    "gap_openings", "mismatches", "e_value", "bit_score",
-    "aln_target_start", "aln_target_end", "aln_ortholog_start", "aln_ortholog_end",
-    "raw_score", "target_ortholog_coverage", "ortholog_coverage",
+    "target_protein_uniprot_id",
+    "ortholog_uniprot_id",
+    "target_protein_accession",
+    "ortholog_accession",
+    "target_protein_length",
+    "ortholog_length",
+    "orthology_alignment_length",
+    "orthology_identity",
+    "orthology_gap_openings",
+    "orthology_mismatches",
+    "orthology_e_value",
+    "orthology_bit_score",
+    "orthology_aln_target_start",
+    "orthology_aln_target_end",
+    "orthology_aln_ortholog_start",
+    "orthology_aln_ortholog_end",
+    "orthology_raw_score",
+    "orthology_target_coverage",
+    "orthology_ortholog_coverage",
 ]
 RANK_COLUMNS = [
-    "target_taxon_id", "forward_rank", "reverse_target_rank", "forward_relative_bit_score",
-    "reverse_relative_bit_score", "n_forward_hits", "forward_hit_limit_reached",
-    "reverse_rank_uncertain", "is_best_hit", "is_restricted_rbh",
+    "target_taxon_id", 
+    "orthology_forward_rank", 
+    "orthology_reverse_rank", 
+    "orthology_forward_relative_bit_score",
+    "orthology_reverse_relative_bit_score", 
+    "orthology_n_forward_hits", 
+    "orthology_forward_hit_limit_reached",
+    "orthology_reverse_rank_uncertain", 
+    "orthology_is_best_hit", 
+    "orthology_is_restricted_rbh",
 ]
 
 
@@ -83,10 +104,21 @@ def results(tmp_path_factory):
     ]
     write_fasta(work / "proteome.fasta", proteome)
     write_fasta(work / "targets.fasta", targets)
-    with gzip.open(work / "chembl_targets.tsv.gz", "wt") as f:
-        f.write("target_uniprot_id\ttarget_taxon_id\ttarget_chembl_id\n")
-        for acc, taxon in [("T1", 9606), ("T2", 9606), ("T3", 9606), ("T4", 9606), ("T5", 10090)]:
-            f.write(f"{acc}\t{taxon}\tCHEMBL_{acc}\n")
+    with gzip.open(work / "chembl_targets.tsv.gz", "wt") as ft, \
+        gzip.open(work / "chembl_proteins.tsv.gz", "wt") as fp:
+
+        ft.write("target_taxon_id\ttarget_chembl_id\n")
+        fp.write("target_chembl_id\ttarget_protein_uniprot_id\n")
+
+        for acc, taxon in [
+            ("T1", 9606),
+            ("T2", 9606),
+            ("T3", 9606),
+            ("T4", 9606),
+            ("T5", 10090),
+        ]:
+            ft.write(f"{taxon}\tCHEMBL_{acc}\n")
+            fp.write(f"CHEMBL_{acc}\t{acc}\n")
 
     # modules run ${projectDir}/bin/py/*.py, and projectDir is the folder of the main script
     (work / "bin").symlink_to(ROOT / "bin")
@@ -103,8 +135,10 @@ workflow {{
         Channel.value( params.diamond_max_hits ),
     )
     RankHits(
-        Diamond.out.data.combine( Channel.fromPath("{work}/chembl_targets.tsv.gz") ),
-        Channel.value( params.diamond_max_hits ),
+        Diamond.out.data
+            .combine(Channel.fromPath("{work}/chembl_targets.tsv.gz"))
+            .combine(Channel.fromPath("{work}/chembl_proteins.tsv.gz")),
+        Channel.value(params.diamond_max_hits),
     )
 }}
 """)
@@ -130,10 +164,18 @@ workflow {{
             f"--- .nextflow.log (tail)\n{log.read_text()[-3000:] if log.exists() else '(none)'}",
             pytrace=False,
         )
-    out = work / "out" / "diamond"
+    out = work / "out"
+
     return (
-        pd.read_csv(out / "hits" / "1.hits.tsv.gz", sep="\t"),
-        pd.read_csv(out / "ranked" / "1.hits-ranked.tsv.gz", sep="\t"),
+        pd.read_csv(
+            out / "diamond" / "hits" / "1.hits.tsv.gz",
+            sep="\t",
+        ),
+        pd.read_csv(
+            out / "tables" / "orthology"
+            / "ortholog_taxon_id=1" / "orthology.tsv.gz",
+            sep="\t",
+        ),
     )
 
 

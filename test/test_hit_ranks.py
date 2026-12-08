@@ -27,10 +27,10 @@ def make_hits(rows):
     return pd.DataFrame(
         [
             {
-                "target_uniprot_id": t,
+                "target_protein_uniprot_id": t,
                 "ortholog_uniprot_id": o,
-                "bit_score": s * 0.45,
-                "raw_score": s,
+                "orthology_bit_score": s * 0.45,
+                "orthology_raw_score": s,
             }
             for t, o, s in rows
         ]
@@ -39,7 +39,7 @@ def make_hits(rows):
 
 def make_taxa(mapping):
     return pd.DataFrame(
-        [{"target_uniprot_id": t, "target_taxon_id": x} for t, x in mapping]
+        [{"target_protein_uniprot_id": t, "target_taxon_id": x} for t, x in mapping]
     )
 
 
@@ -52,8 +52,8 @@ def get(ranked, target, ortholog, taxon=None):
 
 
 def rbh_pairs(ranked):
-    flagged = ranked[ranked["is_restricted_rbh"].fillna(False).astype(bool)]
-    return set(zip(flagged["target_uniprot_id"], flagged["ortholog_uniprot_id"]))
+    flagged = ranked[ranked["orthology_is_restricted_rbh"].fillna(False).astype(bool)]
+    return set(zip(flagged["target_protein_uniprot_id"], flagged["ortholog_uniprot_id"]))
 
 
 def test_sequential_filter_counterexample_only_b_y_is_reciprocal(rank_hits):
@@ -61,21 +61,21 @@ def test_sequential_filter_counterexample_only_b_y_is_reciprocal(rank_hits):
     ranked = rank_hits(hits, make_taxa([("A", 1), ("B", 1)]))
     assert rbh_pairs(ranked) == {("B", "Y")}
     ax = get(ranked, "A", "X")
-    assert ax["is_best_hit"] and ax["forward_rank"] == 1 and ax["reverse_target_rank"] == 2
-    assert not ax["is_restricted_rbh"]
-    assert get(ranked, "A", "Y")["forward_relative_bit_score"] == pytest.approx(0.8)
-    assert get(ranked, "A", "X")["reverse_relative_bit_score"] == pytest.approx(100 / 110)
+    assert ax["orthology_is_best_hit"] and ax["orthology_forward_rank"] == 1 and ax["orthology_reverse_rank"] == 2
+    assert not ax["orthology_is_restricted_rbh"]
+    assert get(ranked, "A", "Y")["orthology_forward_relative_bit_score"] == pytest.approx(0.8)
+    assert get(ranked, "A", "X")["orthology_reverse_relative_bit_score"] == pytest.approx(100 / 110)
 
 
 def test_ties_are_all_retained(rank_hits):
     ranked = rank_hits(make_hits([("C", "Z", 50), ("D", "Z", 50)]), make_taxa([("C", 1), ("D", 1)]))
     assert rbh_pairs(ranked) == {("C", "Z"), ("D", "Z")}
-    assert (ranked["reverse_target_rank"] == 1).all()
+    assert (ranked["orthology_reverse_rank"] == 1).all()
 
 
 def test_ranks_use_raw_score_so_rounded_bit_scores_do_not_break_ties(rank_hits):
     hits = make_hits([("C", "Z", 50), ("D", "Z", 50)])
-    hits["bit_score"] = [22.5, 22.4]  # same raw score, rounding differs
+    hits["orthology_bit_score"] = [22.5, 22.4]  # same raw score, rounding differs
     ranked = rank_hits(hits, make_taxa([("C", 1), ("D", 1)]))
     assert rbh_pairs(ranked) == {("C", "Z"), ("D", "Z")}
 
@@ -83,40 +83,40 @@ def test_ranks_use_raw_score_so_rounded_bit_scores_do_not_break_ties(rank_hits):
 def test_rounded_bit_scores_do_not_create_ties_when_raw_scores_differ(rank_hits):
     # Different raw scores whose bit scores round to the same value: D-Z is strictly better than C-Z
     hits = make_hits([("C", "Z", 100), ("D", "Z", 101)])
-    hits["bit_score"] = [45.0, 45.0]
+    hits["orthology_bit_score"] = [45.0, 45.0]
     ranked = rank_hits(hits, make_taxa([("C", 1), ("D", 1)]))
     assert rbh_pairs(ranked) == {("D", "Z")}
-    assert get(ranked, "C", "Z")["reverse_target_rank"] == 2
+    assert get(ranked, "C", "Z")["orthology_reverse_rank"] == 2
 
 
 def test_reverse_ranks_are_independent_across_source_species(rank_hits):
     hits = make_hits([("A", "X", 100), ("B", "X", 110), ("E", "X", 200)])
     ranked = rank_hits(hits, make_taxa([("A", 1), ("B", 1), ("E", 2)]))
-    assert get(ranked, "E", "X")["is_restricted_rbh"]  # best in its own species...
-    assert get(ranked, "B", "X")["reverse_target_rank"] == 1  # ...and does not demote species 1
-    assert get(ranked, "A", "X")["reverse_target_rank"] == 2
+    assert get(ranked, "E", "X")["orthology_is_restricted_rbh"]  # best in its own species...
+    assert get(ranked, "B", "X")["orthology_reverse_rank"] == 1  # ...and does not demote species 1
+    assert get(ranked, "A", "X")["orthology_reverse_rank"] == 2
 
 
 def test_several_chembl_records_per_protein_do_not_duplicate_hits(rank_hits):
     hits = make_hits([("A", "X", 100), ("B", "X", 90)])
     taxa = pd.DataFrame(
         {
-            "target_uniprot_id": ["A", "A", "B"],
+            "target_protein_uniprot_id": ["A", "A", "B"],
             "target_taxon_id": [1, 1, 1],
             "target_chembl_id": ["CHEMBL1", "CHEMBL2", "CHEMBL3"],
         }
     )
     ranked = rank_hits(hits, taxa)
     assert len(ranked) == 2
-    assert not ranked.duplicated(["target_uniprot_id", "ortholog_uniprot_id", "target_taxon_id"]).any()
-    assert get(ranked, "B", "X")["reverse_target_rank"] == 2  # not inflated by A's two records
+    assert not ranked.duplicated(["target_protein_uniprot_id", "ortholog_uniprot_id", "target_taxon_id"]).any()
+    assert get(ranked, "B", "X")["orthology_reverse_rank"] == 2  # not inflated by A's two records
 
 
 def test_repeated_protein_pairs_keep_the_best_alignment(rank_hits, capsys):
     hits = make_hits([("A", "X", 60), ("A", "X", 100), ("B", "X", 80)])
     ranked = rank_hits(hits, make_taxa([("A", 1), ("B", 1)]))
     assert len(ranked) == 2
-    assert get(ranked, "A", "X")["raw_score"] == 100
+    assert get(ranked, "A", "X")["orthology_raw_score"] == 100
     assert "repeated protein pairs" in capsys.readouterr().err
 
 
@@ -126,10 +126,10 @@ def test_conflicting_taxonomy_keeps_every_mapping_and_is_ranked_per_taxon(rank_h
     ranked = rank_hits(hits, taxa)
     assert len(ranked) == 4  # A appears once per taxon
     a1, a2 = get(ranked, "A", "X", 1), get(ranked, "A", "X", 2)
-    assert a1["forward_rank"] == a2["forward_rank"] == 1  # forward rank is protein-level
-    assert a1["reverse_target_rank"] == 2  # B (110) beats A within taxon 1
-    assert a2["reverse_target_rank"] == 1  # A (100) beats C (90) within taxon 2
-    assert a2["is_restricted_rbh"] and not a1["is_restricted_rbh"]
+    assert a1["orthology_forward_rank"] == a2["orthology_forward_rank"] == 1  # forward rank is protein-level
+    assert a1["orthology_reverse_rank"] == 2  # B (110) beats A within taxon 1
+    assert a2["orthology_reverse_rank"] == 1  # A (100) beats C (90) within taxon 2
+    assert a2["orthology_is_restricted_rbh"] and not a1["orthology_is_restricted_rbh"]
 
 
 def test_missing_taxonomy_gives_undefined_reverse_ranks(rank_hits):
@@ -137,17 +137,17 @@ def test_missing_taxonomy_gives_undefined_reverse_ranks(rank_hits):
     ranked = rank_hits(hits, make_taxa([("A", 1)]))  # F has no taxon
     best = get(ranked, "F", "X")
     other = get(ranked, "F", "Y")
-    for column in ["reverse_target_rank", "reverse_relative_bit_score", "reverse_rank_uncertain"]:
+    for column in ["orthology_reverse_rank", "orthology_reverse_relative_bit_score", "orthology_reverse_rank_uncertain"]:
         assert pd.isna(best[column]), column
-    assert best["forward_rank"] == 1 and best["is_best_hit"]
-    assert pd.isna(best["is_restricted_rbh"])  # unknown, not failed
-    assert other["is_restricted_rbh"] is False or other["is_restricted_rbh"] == False  # noqa: E712
-    assert not pd.isna(other["is_restricted_rbh"])  # not the best hit, so definitely not an RBH
-    assert get(ranked, "A", "X")["reverse_target_rank"] == 1  # unaffected by F's unknown taxon
+    assert best["orthology_forward_rank"] == 1 and best["orthology_is_best_hit"]
+    assert pd.isna(best["orthology_is_restricted_rbh"])  # unknown, not failed
+    assert other["orthology_is_restricted_rbh"] is False or other["orthology_is_restricted_rbh"] == False  # noqa: E712
+    assert not pd.isna(other["orthology_is_restricted_rbh"])  # not the best hit, so definitely not an RBH
+    assert get(ranked, "A", "X")["orthology_reverse_rank"] == 1  # unaffected by F's unknown taxon
 
 
 def test_empty_hit_table_gives_valid_output_with_full_schema(rank_hits, rank_columns):
-    columns = ["target_uniprot_id", "ortholog_uniprot_id", "bit_score", "raw_score"]
+    columns = ["target_protein_uniprot_id", "ortholog_uniprot_id", "orthology_bit_score", "orthology_raw_score"]
     ranked = rank_hits(pd.DataFrame(columns=columns), make_taxa([("A", 1)]))
     assert len(ranked) == 0
     assert list(ranked.columns) == columns + rank_columns
@@ -155,7 +155,7 @@ def test_empty_hit_table_gives_valid_output_with_full_schema(rank_hits, rank_col
 
 def test_output_keeps_input_columns_first_and_all_hits(rank_hits, rank_columns):
     hits = make_hits([("A", "X", 100), ("A", "Y", 80), ("B", "X", 110)])
-    hits["target_ortholog_coverage"] = 0.5
+    hits["orthology_target_coverage"] = 0.5
     ranked = rank_hits(hits, make_taxa([("A", 1), ("B", 1)]))
     assert list(ranked.columns) == list(hits.columns) + rank_columns
     assert len(ranked) == len(hits)  # nothing filtered
@@ -172,48 +172,63 @@ def test_hit_limit_reached_flags_targets_and_uncertain_reverse_ranks(rank_hits):
         ]
     )
     ranked = rank_hits(hits, make_taxa([("A", 1), ("B", 1)]), max_hits=2)
-    assert get(ranked, "B", "Y")["forward_hit_limit_reached"]
-    assert get(ranked, "A", "X")["forward_hit_limit_reached"]  # A has 2 hits as well
-    assert get(ranked, "A", "X")["reverse_rank_uncertain"]
-    assert not get(ranked, "A", "V")["reverse_rank_uncertain"]
+    assert get(ranked, "B", "Y")["orthology_forward_hit_limit_reached"]
+    assert get(ranked, "A", "X")["orthology_forward_hit_limit_reached"]  # A has 2 hits as well
+    assert get(ranked, "A", "X")["orthology_reverse_rank_uncertain"]
+    assert not get(ranked, "A", "V")["orthology_reverse_rank_uncertain"]
     # A's own flag is set here only because it also has 2 hits: check a target below the limit
     hits = make_hits([("B", "Y", 300), ("B", "W", 250), ("A", "X", 100)])
     ranked = rank_hits(hits, make_taxa([("A", 1), ("B", 1)]), max_hits=2)
     ax = get(ranked, "A", "X")
-    assert not ax["forward_hit_limit_reached"]  # A is complete...
-    assert ax["reverse_rank_uncertain"]  # ...but its reverse rank still depends on B's hidden hits
+    assert not ax["orthology_forward_hit_limit_reached"]  # A is complete...
+    assert ax["orthology_reverse_rank_uncertain"]  # ...but its reverse rank still depends on B's hidden hits
 
 
 def test_capped_target_in_another_species_does_not_make_ranks_uncertain(rank_hits):
     hits = make_hits([("B", "Y", 300), ("B", "W", 250), ("A", "X", 100)])
     ranked = rank_hits(hits, make_taxa([("A", 1), ("B", 2)]), max_hits=2)
-    assert not get(ranked, "A", "X")["reverse_rank_uncertain"]
+    assert not get(ranked, "A", "X")["orthology_reverse_rank_uncertain"]
 
 
 def test_uncapped_search_has_no_limit_flags(rank_hits):
     hits = make_hits([("B", "Y", 300), ("B", "W", 250), ("A", "X", 100)])
     ranked = rank_hits(hits, make_taxa([("A", 1), ("B", 1)]), max_hits=0)
-    assert not ranked["forward_hit_limit_reached"].any()
-    assert not ranked["reverse_rank_uncertain"].any()
+    assert not ranked["orthology_forward_hit_limit_reached"].any()
+    assert not ranked["orthology_reverse_rank_uncertain"].any()
 
 
 def test_command_line_entry_point_writes_ranked_table(tmp_path, rank_columns):
     # the way Nextflow calls it: rank-hits.py <hits> <targets> <max_hits>, output in the working directory
     hits = make_hits([("A", "X", 100), ("A", "Y", 80), ("B", "X", 110)])
-    hits_path, targets_path = tmp_path / "hits.tsv.gz", tmp_path / "targets.tsv.gz"
+    hits_path, targets_path, proeins_path = tmp_path / "hits.tsv.gz", tmp_path / "targets.tsv.gz", tmp_path / "proteins.tsv.gz"
     hits.to_csv(hits_path, sep="\t", index=False)
     # the real ChEMBL target table has many other columns, and repeated accessions
     pd.DataFrame({
-        "target_uniprot_id": ["A", "A", "B"],
-        "target_taxon_id": [1, 1, 1],
         "target_chembl_id": ["CHEMBL1", "CHEMBL2", "CHEMBL3"],
-    }).to_csv(targets_path, sep="\t", index=False)
+        "target_taxon_id": [1, 1, 1],
+    }).to_csv(
+        tmp_path / "targets.tsv.gz",
+        sep="\t",
+        index=False,
+    )
+
+    pd.DataFrame({
+        "target_chembl_id": ["CHEMBL1", "CHEMBL2", "CHEMBL3"],
+        "target_protein_uniprot_id": ["A", "A", "B"],
+    }).to_csv(
+        tmp_path / "proteins.tsv.gz",
+        sep="\t",
+        index=False,
+    )
     run = subprocess.run(
-        [sys.executable, str(BIN_PY / "rank-hits.py"), str(hits_path), str(targets_path), "0"],
+        [sys.executable, str(BIN_PY / "rank-hits.py"), str(hits_path), str(targets_path) str(proteins_path), "0"],
         cwd=tmp_path, capture_output=True, text=True,
     )
     assert run.returncode == 0, run.stderr
-    ranked = pd.read_csv(tmp_path / "hits-ranked.tsv.gz", sep="\t")
+    ranked = pd.read_csv(
+        tmp_path / "orthology.tsv.gz",
+        sep="\t",
+    )
     assert list(ranked.columns) == list(hits.columns) + rank_columns
     assert rbh_pairs(ranked) == {("B", "X")}
     assert "ranked.shape" in run.stderr
@@ -224,14 +239,17 @@ def test_command_line_untaxed_target_leaves_empty_taxon_and_rbh(tmp_path):
     hits.to_csv(tmp_path / "hits.tsv.gz", sep="\t", index=False)
     make_taxa([("A", 1)]).to_csv(tmp_path / "targets.tsv.gz", sep="\t", index=False)
     run = subprocess.run(
-        [sys.executable, str(BIN_PY / "rank-hits.py"), "hits.tsv.gz", "targets.tsv.gz", "0"],
+        [sys.executable, str(BIN_PY / "rank-hits.py"), "hits.tsv.gz", "targets.tsv.gz", "proteins.tsv.gz", "0"],
         cwd=tmp_path, capture_output=True, text=True,
     )
     assert run.returncode == 0, run.stderr
     assert "no taxon" in run.stderr
-    ranked = pd.read_csv(tmp_path / "hits-ranked.tsv.gz", sep="\t")
-    untaxed = ranked[ranked["target_uniprot_id"] == "F"].iloc[0]
-    assert pd.isna(untaxed["target_taxon_id"]) and pd.isna(untaxed["is_restricted_rbh"])
+    ranked = pd.read_csv(
+        tmp_path / "orthology.tsv.gz",
+        sep="\t",
+    )
+    untaxed = ranked[ranked["target_protein_uniprot_id"] == "F"].iloc[0]
+    assert pd.isna(untaxed["target_taxon_id"]) and pd.isna(untaxed["orthology_is_restricted_rbh"])
 
 
 def test_max_hits_argument_reaches_the_limit_flags(tmp_path):
@@ -239,10 +257,13 @@ def test_max_hits_argument_reaches_the_limit_flags(tmp_path):
     hits.to_csv(tmp_path / "hits.tsv.gz", sep="\t", index=False)
     make_taxa([("A", 1), ("B", 1)]).to_csv(tmp_path / "targets.tsv.gz", sep="\t", index=False)
     run = subprocess.run(
-        [sys.executable, str(BIN_PY / "rank-hits.py"), "hits.tsv.gz", "targets.tsv.gz", "2"],
+        [sys.executable, str(BIN_PY / "rank-hits.py"), "hits.tsv.gz", "targets.tsv.gz", "proteins.tsv.gz", "2"],
         cwd=tmp_path, capture_output=True, text=True,
     )
     assert run.returncode == 0, run.stderr
-    ranked = pd.read_csv(tmp_path / "hits-ranked.tsv.gz", sep="\t")
-    assert ranked.set_index("target_uniprot_id").loc["B", "forward_hit_limit_reached"].all()
-    assert not ranked.set_index("target_uniprot_id").loc["A", "forward_hit_limit_reached"]
+    ranked = pd.read_csv(
+        tmp_path / "orthology.tsv.gz",
+        sep="\t",
+    )
+    assert ranked.set_index("target_protein_uniprot_id").loc["B", "orthology_forward_hit_limit_reached"].all()
+    assert not ranked.set_index("target_protein_uniprot_id").loc["A", "orthology_forward_hit_limit_reached"]

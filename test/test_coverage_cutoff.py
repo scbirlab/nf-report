@@ -63,15 +63,15 @@ def test_no_interior_minimum_uses_the_fallback(find_coverage_nadir, monkeypatch,
 def ranked_like_table(n=600, seed=1):
     rng = np.random.default_rng(seed)
     cols = {
-        "alignment_length": rng.integers(50, 400, 2 * n),
-        "mismatches": rng.integers(0, 100, 2 * n),
-        "gap_openings": rng.integers(0, 10, 2 * n),
-        "target_ortholog_identity": rng.uniform(0.2, 0.95, 2 * n),
-        "target_ortholog_coverage": bimodal(n, seed),
-        "e_value": 10 ** rng.uniform(-30, -2, 2 * n),
-        "bit_score": rng.uniform(30, 500, 2 * n),
+        "orthology_alignment_length": rng.integers(50, 400, 2 * n),
+        "orthology_mismatches": rng.integers(0, 100, 2 * n),
+        "orthology_gap_openings": rng.integers(0, 10, 2 * n),
+        "orthology_identity": rng.uniform(0.2, 0.95, 2 * n),
+        "orthology_target_coverage": bimodal(n, seed),
+        "orthology_e_value": 10 ** rng.uniform(-30, -2, 2 * n),
+        "orthology_bit_score": rng.uniform(30, 500, 2 * n),
         "target_taxon_id": 9606,
-        "target_uniprot_id": [f"T{i % 50}" for i in range(2 * n)],
+        "target_protein_uniprot_id": [f"T{i % 50}" for i in range(2 * n)],
         "ortholog_taxon_id": rng.choice([83332, 224308], 2 * n),
         "ortholog_uniprot_id": [f"O{i}" for i in range(2 * n)],
     }
@@ -82,7 +82,7 @@ def test_script_end_to_end(tmp_path, coverage_cutoff_module):
     pytest.importorskip("carabiner.mpl")
     full = ranked_like_table()
     full.to_csv(tmp_path / "full.tsv", sep="\t", index=False)
-    full[full["target_ortholog_identity"] > 0.5].to_csv(tmp_path / "rbh.tsv", sep="\t", index=False)
+    full[full["orthology_identity"] > 0.5].to_csv(tmp_path / "rbh.tsv", sep="\t", index=False)
     run = subprocess.run(
         [sys.executable, str(BIN_PY / "get-coverage-cutoff.py"), "full.tsv", "rbh.tsv", str(FALLBACK)],
         cwd=tmp_path, capture_output=True, text=True,

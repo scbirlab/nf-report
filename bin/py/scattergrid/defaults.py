@@ -1,24 +1,24 @@
 HIST_VALUES = (
-    "alignment_length",
-    "mismatches",
-    "gap_openings",
-    "target_ortholog_identity",
-    "target_ortholog_coverage",
-    "e_value",
-    "bit_score",
+    "orthology_alignment_length",
+    "orthology_mismatches",
+    "orthology_gap_openings",
+    "orthology_identity",
+    "orthology_target_coverage",
+    "orthology_e_value",
+    "orthology_bit_score",
 )
 LOG_VALUES = (
-    "e_value",
-    "bit_score",
-    "alignment_length",
-    "mismatches",
-    "gap_openings",
+    "orthology_e_value",
+    "orthology_bit_score",
+    "orthology_alignment_length",
+    "orthology_mismatches",
+    "orthology_gap_openings",
 )
 
 scattergrid_defaults = {
     "grid_columns": list(HIST_VALUES),
-    "grid_rows": ["target_ortholog_coverage", "target_ortholog_identity"],
-    "log": list(LOG_VALUES),
+    "grid_rows": ["orthology_target_coverage", "orthology_identity"],
+    "log_cols": list(LOG_VALUES),
     "n_bins": 80,
     "scatter_opts": {
         "s": 5., 
