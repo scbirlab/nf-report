@@ -338,7 +338,7 @@ def test_afdb_cluster_annotation(rank_hits_module):
     assert same.iloc[1] == False
     assert same.iloc[2:].isna().all()
 
-    assert str(same.dtype) == "boolean"
+    assert pd.api.types.is_bool_dtype(same.dtype)
     assert len(annotated) == len(hits)
 
     pd.testing.assert_frame_equal(

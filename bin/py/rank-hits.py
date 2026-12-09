@@ -168,11 +168,10 @@ def annotate_afdb(
         ortholog = target.copy()
 
     else:
-        mapping = lookup.set_index(
-            "uniprot_id",
-            verify_integrity=True,
-        )["cluster_id"]
+        mapping = lookup.set_index("uniprot_id")["cluster_id"]
 
+        if not mapping.index.is_unique:
+            raise ValueError("Non-unique UniProt IDs in AFDB cluster lookup")
         target = (
             ranked["target_protein_uniprot_id"]
             .map(mapping)
