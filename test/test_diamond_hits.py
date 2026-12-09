@@ -67,6 +67,18 @@ RANK_COLUMNS = [
     "orthology_is_best_forward_hit", 
     "orthology_is_restricted_rbh",
 ]
+COVERAGE_COLUMNS = [
+    "orthology_geometric_coverage",
+    "orthology_min_coverage",
+    "orthology_length_ratio",
+    "orthology_coverage_adjusted_identity",
+]
+
+AFDB_COLUMNS = [
+    "target_protein_afdb_cluster_id",
+    "ortholog_afdb_cluster_id",
+    "orthology_afdb_same_cluster",
+]
 
 
 def random_protein(rng, length):
@@ -148,9 +160,23 @@ workflow {{
     )
 }}
 """)
-    (work / "nextflow.config").write_text(
-        f"params {{ outputs = '{work}/out'; diamond_evalue = 1e-2; diamond_max_hits = 0 }}\n"
-    )
+    (work / "nextflow.config").write_text(f"""
+    params {{
+        outputs = '{work}/out'
+        diamond_evalue = 1e-2
+        diamond_max_hits = 0
+        afdb_clusters = null
+    }}
+
+    process {{
+        withName: RankHits {{
+            publishDir = [
+                path: '{work}/out/tables/orthology/ortholog_taxon_id=1',
+                mode: 'copy',
+            ]
+        }}
+    }}
+    """)
     run = subprocess.run(
         ["nextflow", "run", "main.nf", "-c", "nextflow.config"],
         cwd=work, capture_output=True, text=True,
@@ -228,11 +254,23 @@ def test_unrelated_target_has_no_hits(results):
 
 
 def test_ranked_table_keeps_every_hit_and_the_schema(results):
+
     hits, ranked = results
-    assert list(ranked.columns) == EXPECTED_COLUMNS + RANK_COLUMNS
+
+    assert list(ranked.columns) == (
+        EXPECTED_COLUMNS
+        + RANK_COLUMNS
+        + COVERAGE_COLUMNS
+        + AFDB_COLUMNS
+    )
+
     assert len(ranked) == len(hits)
-    assert not ranked["orthology_forward_hit_limit_reached"].any()  # uncapped
+
+    assert not ranked["orthology_forward_hit_limit_reached"].any()
     assert not ranked["orthology_reverse_rank_uncertain"].any()
+
+    # AFDB was not supplied: columns must exist but be null.
+    assert ranked[AFDB_COLUMNS].isna().all().all()
 
 
 def test_ranks_and_restricted_reciprocity(results):
@@ -250,3 +288,50 @@ def test_ranks_and_restricted_reciprocity(results):
     # P2's best human target is T1 but T1's best ortholog is P1: not reciprocal
     assert row(ranked, "T1", "P2")["orthology_reverse_rank"] == 1
     assert not distant["orthology_is_restricted_rbh"]
+
+
+def test_derived_coverage_metrics(results):
+
+    _, ranked = results
+
+    ct = ranked["orthology_target_coverage"]
+    co = ranked["orthology_ortholog_coverage"]
+
+    geometric = (ct * co) ** 0.5
+
+    assert ranked["orthology_geometric_coverage"].tolist() == (
+        pytest.approx(geometric.tolist())
+    )
+
+    assert ranked["orthology_min_coverage"].tolist() == (
+        pytest.approx(
+            ranked[[
+                "orthology_target_coverage",
+                "orthology_ortholog_coverage",
+            ]].min(axis=1).tolist()
+        )
+    )
+
+    lengths = ranked[[
+        "target_protein_length",
+        "ortholog_length",
+    ]]
+
+    assert ranked["orthology_length_ratio"].tolist() == (
+        pytest.approx(
+            (lengths.min(axis=1) / lengths.max(axis=1)).tolist()
+        )
+    )
+
+    assert ranked["orthology_coverage_adjusted_identity"].tolist() == (
+        pytest.approx(
+            (ranked["orthology_identity"] * geometric).tolist()
+        )
+    )
+
+    assert ranked[COVERAGE_COLUMNS].notna().all().all()
+
+    assert (
+        (ranked[COVERAGE_COLUMNS] >= 0)
+        & (ranked[COVERAGE_COLUMNS] <= 1)
+    ).all().all()
