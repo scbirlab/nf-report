@@ -54,9 +54,11 @@ process FindCoverageCutoff {
 
 process RankHits {
 
-    // Annotates every DIAMOND hit with forward/reverse ranks, relative bit scores and best-hit
+    // Annotates every DIAMOND hit with forward/reverse ranks, 
+    // relative bit scores and best-hit
     // Nothing is filtered here: reciprocity is an
-    // annotation, and all rankings are conditional on the alignments DIAMOND reported.
+    // annotation, and all rankings are conditional on the alignments 
+    // DIAMOND reported.
 
     tag "${id}"
     label 'med_mem'
@@ -69,15 +71,20 @@ process RankHits {
 
     input:
     tuple val( id ), path( hits ), path( targets ), path( proteins )
+    path script
     val max_hits
+    path afdb_lookup
+    val afdb_enabled
 
     output:
     tuple val( id ), path( "orthology.tsv.gz" )
 
     script:
+    def afdb = afdb_enabled ? "\"${afdb_lookup}\"" : ""
     """
-    python "${projectDir}"/bin/py/rank-hits.py \\
-        "${hits}" "${targets}" "${proteins}" "${max_hits}"
+    python "${script}" \\
+        "${hits}" "${targets}" "${proteins}" \\
+        "${max_hits}" ${afdb}
     
     """
 

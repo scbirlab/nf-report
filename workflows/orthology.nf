@@ -1,3 +1,6 @@
+include {
+   AFDBClusters;
+} from '../modules/afdb.nf'
 include { 
    BuildDiamondDB;
    Diamond;
@@ -63,11 +66,40 @@ workflow Orthology {
    )
 
    // Annotate every hit with ranks and best-hit flags; nothing is filtered here
+   if ( params.afdb_clusters != null ) {
+
+      AFDBClusters(
+         Channel.value(
+            file(
+               params.afdb_clusters, 
+               checkIfExists: true,
+            )
+         ),
+         Diamond.out.data
+            .map { v -> v[1] }
+            .collect( sort: true ),
+      )
+      afdb_lookup = AFDBClusters.out
+
+   } else {
+
+      afdb_lookup = Channel.value(
+         file("${projectDir}/assets/placeholder", checkIfExists: true)
+      )
+
+   }
+
    RankHits(
       Diamond.out.data
          .combine( targets )
          .combine( proteins ),
+      Channel.value( file(
+         "${projectDir}/bin/py/rank-hits.py", 
+         checkIfExists: true,
+      ) ),
       Channel.value( params.diamond_max_hits ),
+      afdb_lookup,
+      Channel.value( params.afdb_clusters != null ),
    )
 
    emit:
