@@ -95,8 +95,8 @@ include {
    SummarizeOrthology;
    FindCoverageCutoff;
 } from './modules/orthology.nf'
-include { 
-   describe_provenance;
+include {
+   DescribeProvenance;
 } from './modules/provenance.nf'
 include { 
    silhouette;
@@ -182,6 +182,22 @@ workflow {
       
    }
 
+   if ( params.inhibitors ) {
+
+      interaction_ch = InteractionInfo(
+         targets.targets,
+         setup.chembl_version,
+         setup.chembl_db,
+      )
+      compound_ch = CompoundInfo(
+         interaction_ch,
+         setup.chembl_version,
+         setup.chembl_db,
+         setup.unichem_db,
+      )
+      
+   }
+
    ortholog_seq_ch = OrthologSeqs(
       setup.sample_sheet_ch,
    )
@@ -196,22 +212,36 @@ workflow {
       orthology_ch,
       ortholog_seq_ch,
    )
+   if ( params.plots ) {
 
-   if ( params.inhibitors ) {
+      provenance_input = orthology_ch.hits
+         .toList()
+         .filter { rows -> !rows.isEmpty() }
+         .map { rows ->
+            def ordered = rows.sort {
+               it[0].toString()
+            }
 
-      interaction_ch = InteractionInfo(
+            tuple(
+               ordered.collect { it[0].toString() },
+               ordered.collect { it[1] },
+            )
+         }
+
+      DescribeProvenance(
+         provenance_input,
+         target_tax_ch,
+         ortholog_tax_ch,
          targets.proteins,
-         orthology_ch,
-         setup.chembl_version,
-         setup.chembl_db,
+         Channel.value(
+            file(
+               "${projectDir}/bin/py/describe-provenance.py",
+               checkIfExists: true,
+            )
+         ),
+         Channel.value("orthology_pass_coverage"),
       )
-      compound_ch = CompoundInfo(
-         interaction_ch,
-         setup.chembl_version,
-         setup.chembl_db,
-         setup.unichem_db,
-      )
-      
+
    }
 
    // SummarizeOrthology(
@@ -243,136 +273,6 @@ workflow {
    //       umaps_of_rbh_matrix 
    //       & silhouette
    //    )
-
-   // FindCoverageCutoff(
-   //    stack_tables4.out
-   //       .combine( make_rbh_matrix.out.table, by: 0 ),
-   //    Channel.value( params.coverage_cutoff_fallback ),
-   // )
-
-   // stack_tables4.out
-   //    .combine( FindCoverageCutoff.out.cutoff, by: 0 )
-   //    .combine( TaxonRanks.out )
-   //    | describe_provenance
-
-   // if ( params.inhibitors ) {
-
-   //    fetch_species_gene_names.out
-   //       .combine( FindCoverageCutoff.out.cutoff.map { v -> v[1] } )
-   //       .set { all_targets }
-   //    filter_target_list(
-   //       all_targets,
-   //       Channel.value( params.min_loeuf ),
-   //       Channel.value( params.min_identity ),
-   //    )   
-
-   //    filter_target_list.out
-   //       .splitCsv( header: true, sep: '\t', elem: 1 )
-   //       .map { v -> tuple( v[1].target_accession.split("\\|")[1], v[0] ) }  // uniprot_id, ID
-   //       .unique()
-   //       .combine( id_to_uniprot_to_chembl, by: 0 )  // uniprot_id, ID, chembl_id
-   //       .map { v -> tuple( v[1], v[-1] ) }  // ID, chembl_id
-   //       .unique()
-   //       .map { v -> v[-1] }
-   //       .unique()
-   //       .set { chembl_targets_conserved }
-
-   //    ( params.test ? chembl_targets_conserved.take(3) : chembl_targets_conserved )
-   //       .toSortedList()
-   //       .flatten()
-   //       .buffer( 
-   //          size: params.batch_size, 
-   //          remainder: true,
-   //       )
-   //       .set { query_targets }
-
-   //    fetch_chembl_inhibitors(
-   //       query_targets,
-   //       chembl_version,
-   //       chembl_db,
-   //       Channel.value( params.min_pchembl ),
-   //    )
-
-   //    FetchChemblMechanisms(
-   //       chembl_version,
-   //       chembl_db,
-   //    )
-
-   //    StackTables(
-   //       fetch_chembl_inhibitors.out
-   //          .map { v -> tuple( "all", v[-1] ) }
-   //          .groupTuple( by: 0 ),
-   //       Channel.value( false ),
-   //       Channel.value( false ),
-   //    )
-   //    StackTables.out
-   //       .map { v -> v[-1] }
-   //       .tap { inhibitor_table }
-   //       .splitCsv( 
-   //          header: true, 
-   //          sep: '\t', 
-   //          elem: 1, 
-   //          by: 1,
-   //       )
-   //       .set { inhibitors }
-
-   //    ( params.test ? inhibitors.take(3) : inhibitors )
-   //       .map { v -> tuple( v.target_chembl_id, v.molecule_chembl_id ) }
-   //       .set { inhibitors_by_target }
-
-   //    fetch_pubchem_id(
-   //       inhibitors_by_target
-   //          .map { v -> v[-1] }
-   //          .toSortedList()
-   //          .flatten()
-   //          .buffer( 
-   //             size: Math.min( params.batch_size, ( params.test ? 10 : 1000 ) ), 
-   //             remainder: true,
-   //          ),
-   //       chembl_version,
-   //       chembl_db,
-   //    )
-   //       | fetch_vendors
-
-   //    stack_tables2(
-   //       fetch_vendors.out
-   //          .map { v -> tuple( "all", v[1] ) }
-   //          .unique()
-   //          .groupTuple( by: 0 ) , // mol chembl id, target chembl id
-   //       Channel.value( false ),
-   //       Channel.value( false ),
-   //    )
-
-   //    stack_tables2.out
-   //       .combine( inhibitor_table )
-   //       .set { inhib_to_target }
-
-   //    merge_tables3(
-   //       inhib_to_target,
-   //       Channel.value( "inner" ),
-   //       Channel.value( false ),
-   //       Channel.value( false ),
-   //    )
-   //    merge_tables4(
-   //       fetch_species_gene_names.out
-   //          .combine(
-   //             merge_tables3.out,
-   //             by: 0,
-   //          ),
-   //       Channel.value( "inner" ),
-   //       Channel.value( "inhibitors-with-targets" ),
-   //       Channel.value( "tsv" ),
-   //    )
-
-   //    stack_tables3(
-   //       merge_tables3.out
-   //          .groupTuple( by: 0 ),
-   //       Channel.value( "inhibitors" ),
-   //       Channel.value( "tsv" ),
-   //    )
-
-   // }
-   
 
 }
 

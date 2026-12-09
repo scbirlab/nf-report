@@ -69,7 +69,7 @@ process StackTables {
 process MergeTables {
 
     tag "${id}${ 
-        (args.dir && filename) 
+        (args.dir && args.filename) 
         ? " -> ${args.dir}/${id}.${args.filename}.gz" 
         : ""  
     }"

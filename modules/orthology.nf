@@ -63,12 +63,6 @@ process RankHits {
     tag "${id}"
     label 'med_mem'
 
-    publishDir( 
-        "${params.outputs}/tables/orthology", 
-        mode: 'copy',
-        saveAs: { "ortholog_taxon_id=${id}/${it}" }
-    )
-
     input:
     tuple val( id ), path( hits ), path( targets ), path( proteins )
     path script

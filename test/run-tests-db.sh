@@ -35,6 +35,7 @@ nextflow run ../.. \
     -resume $docker_flag \
     -work-dir "$script_dir"/work \
     -with-dag "$script_dir"/sheet/dag.html \
+    --plots \
     --inhibitors \
     --fetch_tox \
     --afdb_clusters "$script_dir"/db/afdb_cluster/v3/1-AFDBClusters-entryId_repId_taxId.tsv.gz \

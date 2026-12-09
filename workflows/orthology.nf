@@ -1,6 +1,10 @@
 include {
    AFDBClusters;
 } from '../modules/afdb.nf'
+include {
+   FindCoverageCutoff;
+   AnnotateCoverage;
+} from '../modules/coverage.nf'
 include { 
    BuildDiamondDB;
    Diamond;
@@ -102,7 +106,29 @@ workflow Orthology {
       Channel.value( params.afdb_clusters != null ),
    )
 
+   FindCoverageCutoff(
+      RankHits.out
+         .map { v -> v[1] }
+         .collect(sort: true),
+      Channel.value( file(
+            "${projectDir}/bin/py/coverage_cutoff.py",
+            checkIfExists: true,
+      ) ),
+      Channel.value( file(
+            "${projectDir}/bin/py/estimate-coverage.py",
+            checkIfExists: true,
+      ) ),
+      Channel.value( params.coverage_cutoff_fallback ),
+      Channel.value( params.coverage_fit_max_pairs ),
+      Channel.value( params.plots ),
+   )
+
+   AnnotateCoverage(
+      RankHits.out,
+      FindCoverageCutoff.out.cutoff,
+   )
+
    emit:
-   hits = RankHits.out
+   hits = AnnotateCoverage.out
 
 }

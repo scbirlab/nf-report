@@ -37,7 +37,8 @@ process ChemblTargetTaxonomy {
             tax_id AS target_taxon_id,
             l1     AS target_taxon_l1,
             l2     AS target_taxon_l2,
-            l3     AS target_taxon_l3
+            l3     AS target_taxon_l3,
+            
         FROM organism_class
         ORDER BY tax_id
     ) TO 'taxon.tsv' (

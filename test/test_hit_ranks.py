@@ -57,7 +57,11 @@ def rank_columns(rank_hits_module):
 
 
 def make_hits(rows):
-    """rows: (target, ortholog, score). bit_score is derived from, and rank-equivalent to, the raw score."""
+    """Synthetic DIAMOND hits with deterministic alignment metrics.
+
+    rows: (target, ortholog, raw_score)
+    """
+
     return pd.DataFrame(
         [
             {
@@ -67,7 +71,20 @@ def make_hits(rows):
                 "orthology_raw_score": s,
             }
             for t, o, s in rows
-        ]
+        ],
+        columns=[
+            "target_protein_uniprot_id",
+            "ortholog_uniprot_id",
+            "orthology_bit_score",
+            "orthology_raw_score",
+        ],
+    ).assign(
+        target_protein_length=200,
+        ortholog_length=400,
+        orthology_alignment_length=160,
+        orthology_target_coverage=0.8,
+        orthology_ortholog_coverage=0.4,
+        orthology_identity=0.6,
     )
 
 
@@ -231,7 +248,11 @@ def test_uncapped_search_has_no_limit_flags(rank_hits):
     assert not ranked["orthology_reverse_rank_uncertain"].any()
 
 
-def test_command_line_entry_point_writes_ranked_table(tmp_path, rank_columns):
+def test_command_line_entry_point_writes_ranked_table(
+    tmp_path,
+    rank_columns,
+    rank_hits_module,
+):
     # the way Nextflow calls it: rank-hits.py <hits> <targets> <max_hits>, output in the working directory
     hits = make_hits([("A", "X", 100), ("A", "Y", 80), ("B", "X", 110)])
     hits_path = tmp_path / "hits.tsv.gz"
@@ -274,7 +295,14 @@ def test_command_line_entry_point_writes_ranked_table(tmp_path, rank_columns):
         tmp_path / "orthology.tsv.gz",
         sep="\t",
     )
-    assert list(ranked.columns) == list(hits.columns) + rank_columns
+    assert list(ranked.columns) == (
+        list(hits.columns)
+        + rank_columns
+        + rank_hits_module.COVERAGE_COLUMNS
+        + rank_hits_module.AFDB_COLUMNS
+    )
+
+    assert ranked[rank_hits_module.AFDB_COLUMNS].isna().all().all()
     assert rbh_pairs(ranked) == {("B", "X")}
     assert "ranked.shape" in run.stderr
 
@@ -372,3 +400,68 @@ def test_afdb_conflicting_memberships(rank_hits_module):
 
     with pytest.raises(ValueError):
         rank_hits_module.annotate_afdb(hits, lookup)
+
+
+def test_coverage_annotation(rank_hits_module):
+
+    hits = make_hits([("A", "X", 100)])
+
+    annotated = rank_hits_module.annotate_coverage(hits)
+
+    row = annotated.iloc[0]
+
+    assert row["orthology_geometric_coverage"] == pytest.approx(
+        (0.8 * 0.4) ** 0.5
+    )
+
+    assert row["orthology_min_coverage"] == pytest.approx(0.4)
+
+    assert row["orthology_length_ratio"] == pytest.approx(0.5)
+
+    assert row["orthology_coverage_adjusted_identity"] == pytest.approx(
+        0.6 * (0.8 * 0.4) ** 0.5
+    )
+
+    assert list(annotated.columns) == (
+        list(hits.columns)
+        + rank_hits_module.COVERAGE_COLUMNS
+    )
+
+    pd.testing.assert_frame_equal(
+        annotated[hits.columns],
+        hits,
+    )
+
+
+def test_coverage_annotation_preserves_missing_values(rank_hits_module):
+
+    hits = make_hits([("A", "X", 100)]).assign(
+        orthology_ortholog_coverage=float("nan"),
+    )
+
+    annotated = rank_hits_module.annotate_coverage(hits)
+
+    assert annotated[[
+        "orthology_geometric_coverage",
+        "orthology_min_coverage",
+        "orthology_coverage_adjusted_identity",
+    ]].isna().all().all()
+
+    # Length ratio does not depend on alignment coverage.
+    assert annotated["orthology_length_ratio"].iloc[0] == pytest.approx(
+        0.5
+    )
+
+
+def test_empty_coverage_annotation(rank_hits_module):
+
+    hits = make_hits([])
+
+    annotated = rank_hits_module.annotate_coverage(hits)
+
+    assert annotated.empty
+
+    assert list(annotated.columns) == (
+        list(hits.columns)
+        + rank_hits_module.COVERAGE_COLUMNS
+    )
