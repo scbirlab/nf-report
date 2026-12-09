@@ -44,10 +44,11 @@ process CheckChemblFixture {
     import json
 
     with open('${provenance}') as f:
-        metadata = json.load(f)
+    metadata = json.load(f)
     assert metadata['chembl_db_version'] == 'ChEMBL_FIXTURE'
-    assert metadata['synthetic_fixture']
-    assert metadata['database_size_bytes'] > 0
+    assert metadata['creation_date'] == '2000-01-01'
+    assert metadata['comments'] == 'Synthetic CI fixture, not a ChEMBL release'
+    assert metadata['version_source'] == 'sqlite:version.name'
 
     def rows(path):
         opener = gzip.open if path.endswith('.gz') else open
@@ -108,9 +109,8 @@ workflow {
     db = Channel.value(file(params.chembl_db, checkIfExists: true))
     ChemblDatabaseInfo(
         db,
-        Channel.value(file("${projectDir}/../bin/py/chembl-provenance.py", checkIfExists: true)),
     )
-    version = ChemblDatabaseInfo.out.version.first()
+    version = ChemblDatabaseInfo.out.version
 
     FetchChemblTargets(version, db)
     FetchChemblProteins(version, db)
