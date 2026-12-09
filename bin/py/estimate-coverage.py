@@ -5,7 +5,6 @@ import os
 import sys
 from pathlib import Path
 
-from carabiner.mpl import add_legend, grid, figsaver
 from coverage_cutoff import find_coverage_nadir
 
 
@@ -16,6 +15,7 @@ def plot_distributions(
     cutoff: float,
     figsave
 ):
+    from carabiner.mpl import add_legend, grid, figsaver
     import numpy as np
 
     fig, axes = grid(
@@ -62,6 +62,7 @@ def subset(df, column, value=True):
 
 def plot_coverage(df, density, cutoff):
 
+    from carabiner.mpl import add_legend, grid, figsaver
     import numpy as np
 
     figsave = figsaver(

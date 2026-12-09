@@ -18,6 +18,17 @@ RANK_COLUMNS = [
     "orthology_is_best_forward_hit",
     "orthology_is_restricted_rbh",
 ]
+COVERAGE_COLUMNS = [
+    "orthology_geometric_coverage",
+    "orthology_min_coverage",
+    "orthology_length_ratio",
+    "orthology_coverage_adjusted_identity",
+]
+AFDB_COLUMNS = [
+    "target_protein_afdb_cluster_id",
+    "ortholog_afdb_cluster_id",
+    "orthology_afdb_same_cluster",
+]
 
 
 def _reverse_rank_uncertain(ranked: pd.DataFrame, score: str):
@@ -150,15 +161,22 @@ def rank_hits(
             orthology_is_restricted_rbh=lambda x: x["orthology_is_best_forward_hit"].astype("boolean") & (x["orthology_reverse_rank"] == 1),
         )
     )
-    ranked = ranked.assign(
+    return ranked[original_columns + RANK_COLUMNS]
+
+
+def annotate_coverage(ranked: pd.DataFrame) -> pd.DataFrame:
+
+    return ranked.assign(
         orthology_geometric_coverage=lambda x: (
             x["orthology_target_coverage"]
             * x["orthology_ortholog_coverage"]
-        ) ** .5,
+        ) ** 0.5,
+
         orthology_min_coverage=lambda x: x[[
             "orthology_target_coverage",
             "orthology_ortholog_coverage",
         ]].min(axis=1, skipna=False),
+
         orthology_length_ratio=lambda x: (
             x[[
                 "target_protein_length",
@@ -169,12 +187,12 @@ def rank_hits(
                 "ortholog_length",
             ]].max(axis=1, skipna=False)
         ),
+
         orthology_coverage_adjusted_identity=lambda x: (
             x["orthology_identity"]
             * x["orthology_geometric_coverage"]
         ),
     )
-    return ranked[original_columns + RANK_COLUMNS]
 
 
 def annotate_afdb(
@@ -249,6 +267,8 @@ if __name__ == "__main__":
         ).collect().to_pandas(),
         max_hits=int(MAX_HITS),  # 0 = uncapped
     )
+    ranked = annotate_coverage(ranked)
+    
     lookup = None
 
     if len(sys.argv) > 5:
@@ -278,14 +298,15 @@ if __name__ == "__main__":
             .collect()
             .to_pandas()
         )
-        ranked = annotate_afdb(ranked, lookup)
-        print_err(
-            "[INFO] AFDB cluster co-membership:\n"
-            + str(
-                ranked["orthology_afdb_same_cluster"]
-                .value_counts(dropna=False)
-            )
+        
+    ranked = annotate_afdb(ranked, lookup)
+    print_err(
+        "[INFO] AFDB cluster co-membership:\n"
+        + str(
+            ranked["orthology_afdb_same_cluster"]
+            .value_counts(dropna=False)
         )
+    )
     ranked.to_csv("orthology.tsv.gz", sep="\t", index=False)
 
     print_err(f"[INFO] {ranked.shape=}")
