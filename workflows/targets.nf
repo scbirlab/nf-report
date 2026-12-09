@@ -6,18 +6,15 @@ include {
 workflow TargetInfo {
 
    take:
-   chembl_url
    chembl_version
    chembl_db
 
    main:
    FetchChemblTargets(
-      chembl_url,
       chembl_version,
       chembl_db,
    )
    FetchChemblProteins(
-      chembl_url,
       chembl_version,
       chembl_db,
    )

@@ -17,12 +17,27 @@ else
     docker_flag='-profile local'
 fi
 
+# Generate a tiny synthetic ChEMBL database
+mkdir -p "$script_dir/work/fixtures"
+chembl_db="$script_dir/work/fixtures/chembl-fixture.db"
+python3 "$script_dir/create_chembl_fixture.py" "$chembl_db"
+
+# Exercise the ChEMBL SQL modules directly, including compound and toxicity paths.
+rm -f "$script_dir/work/chembl-smoke-outputs/checks/fixture-ok.txt"
+nextflow run "$script_dir/chembl-smoke.nf" $docker_flag \
+    -c "$script_dir/../nextflow.config" \
+    -work-dir "$script_dir/work/chembl-smoke" \
+    --outputs "$script_dir/work/chembl-smoke-outputs" \
+    --chembl_db "$chembl_db"
+test -f "$script_dir/work/chembl-smoke-outputs/checks/fixture-ok.txt"
+
 # Examples without sample sheet
 nextflow run "$script_dir"/.. \
     -resume $docker_flag \
     -work-dir "$script_dir"/work \
     -with-dag "$script_dir"/dag.html\
     --outputs "$script_dir"/output-83332 \
+    --chembl_db "$chembl_db" \
     --organism_id 83332 --test
 
 # Examples with sample sheet
@@ -31,5 +46,5 @@ nextflow run ../.. \
     -resume $docker_flag \
     -work-dir "$script_dir"/work \
     -with-dag "$script_dir"/dag2.html\
-    --test
+    --chembl_db "$chembl_db" --test
 cd "$start_dir"

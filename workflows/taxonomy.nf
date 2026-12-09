@@ -1,4 +1,3 @@
-
 include { 
    ChemblTargetTaxonomy;
 } from '../modules/chembl/taxonomy.nf'
@@ -32,14 +31,12 @@ workflow OrthologTaxonomy {
 workflow TargetTaxonomy {
 
     take:
-    chembl_url
     chembl_version
     chembl_db
     taxonkit_db
 
     main:
     ChemblTargetTaxonomy(
-        chembl_url,
         chembl_version,
         chembl_db,
     )

@@ -1,6 +1,4 @@
-include { 
-   ChemblStatus;
-} from '../modules/chembl/status.nf'
+include { ChemblDatabaseInfo } from '../modules/chembl/database.nf'
 include { 
    Gnomad;
 } from '../modules/gnomad.nf'
@@ -11,20 +9,13 @@ include {
 workflow Setup {
 
     main:
-    if ( !params.chembl_db ) {
-        ChemblStatus(
-            Channel.of( workflow.start )
-        )
-        chembl_version = ChemblStatus.out.version
-            .first()
-    } else {
-        chembl_version = Channel.value( file( params.chembl_db ).simpleName )
-    }
-
-    chembl_db = Channel.value( 
-        params.chembl_db 
-        ? file( params.chembl_db, checkIfExists: true ) 
-        : file( "${projectDir}/assets/placeholder" )  // must exist: some processes stage it with stageInMode 'link'
+    chembl_db = Channel.value( file( 
+        params.chembl_db, 
+        checkIfExists: true,
+     ) )
+     
+    ChemblDatabaseInfo(
+        chembl_db,
     )
 
     unichem_db = Channel.value( 
@@ -64,10 +55,9 @@ workflow Setup {
 
     emit:
     sample_sheet_ch
-    chembl_url = Channel.value( params.chembl_url )
     chembl_db
     unichem_db
-    chembl_version
+    chembl_version = ChemblDatabaseInfo.out.version
     gnomad = Gnomad.out.table
     taxonkit_db = TaxonkitDB.out
 
