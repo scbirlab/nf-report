@@ -34,6 +34,7 @@ cd "$script_dir"/sheet
 nextflow run ../.. \
     -resume $docker_flag \
     -work-dir "$script_dir"/work \
+    -with-dag "$script_dir"/sheet/dag.html \
     --inhibitors \
     --fetch_tox \
     --chembl_db "$script_dir"/db/chembl_36_sqlite/chembl_36.db

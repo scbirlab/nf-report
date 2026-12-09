@@ -27,7 +27,7 @@ pipeline_title = """\
 if ( params.help ) {
    println pipeline_title + """\
          Command-line usage:
-            nextflow run scbirlab/nf-report --organism_id <taxon ID>
+            nextflow run scbirlab/nf-report --organism_id <taxon ID> --chembl_db <SQLite file>
          Config/sample sheet usage:
             nextflow run scbirlab/nf-report -c <config-file>
 
@@ -43,6 +43,10 @@ if ( params.help ) {
    Check parameters
 ========================================================================================
 */
+if ( !params.chembl_db ) {
+   throw new Exception("!!! PARAMETER MISSING: --chembl_db must point to an uncompressed ChEMBL SQLite database.")
+}
+
 if ( !params.sample_sheet ) {
    if ( !params.organism_id ) {
       throw new Exception("!!! PARAMETER MISSING: Please provide a sample sheet or at least --organism_id.")
@@ -54,7 +58,7 @@ log.info pipeline_title + """\
    inputs
       sample sheet         : ${params.sample_sheet}
       Taxon ID             : ${params.organism_id}
-      Chembl URL           : ${params.chembl_url}
+      ChEMBL SQLite DB     : ${params.chembl_db}
       TaxonKit DB          : ${params.taxonkit_db_url}
       gNOMAD version       : ${params.gnomad_version}
    parameters
@@ -149,14 +153,12 @@ workflow {
    )
 
    target_tax_ch = TargetTaxonomy(
-      setup.chembl_url,
       setup.chembl_version,
       setup.chembl_db,
       setup.taxonkit_db,
    )
 
    targets = TargetInfo(
-      setup.chembl_url,
       setup.chembl_version,
       setup.chembl_db,
    )
@@ -164,7 +166,6 @@ workflow {
    if ( !params.test && params.fetch_tox ) {
 
       ChemblTox(
-         setup.chembl_url,
          Channel.value( params.tox_cell_lines ),
          setup.chembl_version,
          setup.chembl_db,
@@ -200,13 +201,11 @@ workflow {
       interaction_ch = InteractionInfo(
          targets.proteins,
          orthology_ch,
-         setup.chembl_url,
          setup.chembl_version,
          setup.chembl_db,
       )
       compound_ch = CompoundInfo(
          interaction_ch,
-         setup.chembl_url,
          setup.chembl_version,
          setup.chembl_db,
          setup.unichem_db,
@@ -288,14 +287,12 @@ workflow {
 
    //    fetch_chembl_inhibitors(
    //       query_targets,
-   //       chembl_url,
    //       chembl_version,
    //       chembl_db,
    //       Channel.value( params.min_pchembl ),
    //    )
 
    //    FetchChemblMechanisms(
-   //       chembl_url,
    //       chembl_version,
    //       chembl_db,
    //    )
@@ -331,7 +328,6 @@ workflow {
    //             size: Math.min( params.batch_size, ( params.test ? 10 : 1000 ) ), 
    //             remainder: true,
    //          ),
-   //       chembl_url,
    //       chembl_version,
    //       chembl_db,
    //    )

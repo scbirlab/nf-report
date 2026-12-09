@@ -21,7 +21,6 @@ workflow InteractionInfo {
     take:
     proteins_ch
     orthology_ch
-    chembl_url
     chembl_version
     chembl_db
     
@@ -44,13 +43,11 @@ workflow InteractionInfo {
     ChemblAssayCmpds(
         MergeTables.out.map { v -> v[-1] },
         Channel.value( "target_chembl_id" ),
-        chembl_url,
         chembl_version,
         chembl_db,
         Channel.value( params.min_pchembl ),
     )
     ChemblMechanisms(
-        chembl_url,
         chembl_version,
         chembl_db,
     )
@@ -70,7 +67,6 @@ workflow CompoundInfo {
 
     take:
     interaction_ch
-    chembl_url
     chembl_version
     chembl_db
     unichem_db
@@ -79,7 +75,6 @@ workflow CompoundInfo {
     MoleculeInfo(
         interaction_ch,
         Channel.value( "molecule_chembl_id" ),
-        chembl_url,
         chembl_version,
         chembl_db,
     )

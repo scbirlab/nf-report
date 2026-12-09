@@ -77,6 +77,10 @@ echo "export NXF_HOME=~/.nextflow" >> ~/.bash_profile
 source ~/.bash_profile
 ```
 
+## ChEMBL database (required)
+
+Download a release's SQLite archive from the [ChEMBL downloads](https://ftp.ebi.ac.uk/pub/databases/chembl/ChEMBLdb/latest/), extract it, and pass the path to the `.db` file via `--chembl_db` (or `params.chembl_db` in a config file).
+
 ## Quick start
 
 The easiest way to get going is by specifying parameters on the command-line:
@@ -84,12 +88,14 @@ The easiest way to get going is by specifying parameters on the command-line:
 ```bash
 nextflow run scbirlab/nf-report \
     --organism_id 243273  \
+    --chembl_db /path/to/chembl_37.db \
     --min_identity 0.3 \
     --min_coverage 0.5 \
     --min_pchembl 7.0
 ```
 
 Here's what the flags mean:
+- `--chembl_db` (required): path to an extracted ChEMBL SQLite `.db` file
 - `--organism_id`: The Taxon ID of the organism, whih you can find at NCBI or UniProt
 - `--min_identity` (optional): minimum amino acid identity for orthology
 - `--min_coverage` (optional): minimum coverage for orthology
@@ -132,7 +138,7 @@ This may take several minutes.
 The pipeline can be run with command-line arguments:
 
 ```bash
-nextflow run scbirlab/nf-report --organism_id <taxon ID>
+nextflow run scbirlab/nf-report --organism_id <taxon ID> --chembl_db /path/to/chembl_37.db
 ```
 
 The following parameters are **required**:
@@ -141,6 +147,7 @@ The following parameters are **required**:
 --organism_id       Taxon ID for organism
 # or if using sample sheet
 --sample_sheet      CSV listing Taxon ID for multiple organisms
+--chembl_db         Path to extracted ChEMBL SQLite database (required)
 ```
 
 The following parameters have default options, and are **optional**.
@@ -161,7 +168,7 @@ The following parameters have default options, and are **optional**.
 
 You can run multiple combinations in one command using a sample sheet. The sample sheet is a **CSV** file with one row per combination of parameters to run. 
 ```bash
-nextflow run scbirlab/nf-report --sample_sheet path/to/sample-sheet.csv
+nextflow run scbirlab/nf-report --sample_sheet path/to/sample-sheet.csv --chembl_db /path/to/chembl_37.db
 ```
 
 #### Sample sheet structure
@@ -184,6 +191,7 @@ provided in a `nextflow.config` file in the working directory. For example:
 ```groovy
 params {
     organism_id = "243273"
+    chembl_db = "/path/to/chembl_37.db"
 }
 ```
 
@@ -192,6 +200,7 @@ Or with a sample sheet:
 ```groovy
 params {
     sample_sheet = "path/to/sample-sheet.csv"
+    chembl_db = "/path/to/chembl_37.db"
 }
 ```
 
