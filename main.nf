@@ -62,6 +62,7 @@ log.info pipeline_title + """\
       TaxonKit DB          : ${params.taxonkit_db_url}
       gNOMAD version       : ${params.gnomad_version}
    parameters
+      AFDB clusters data   : ${params.afdb_clusters}
       min. pChEMBL         : ${params.min_pchembl}
       min. LOEUF           : ${params.min_loeuf}
       min. ID              : ${params.min_identity}

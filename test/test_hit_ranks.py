@@ -312,3 +312,63 @@ def test_max_hits_argument_reaches_the_limit_flags(tmp_path):
     )
     assert ranked.set_index("target_protein_uniprot_id").loc["B", "orthology_forward_hit_limit_reached"].all()
     assert not ranked.set_index("target_protein_uniprot_id").loc["A", "orthology_forward_hit_limit_reached"]
+
+
+def test_afdb_cluster_annotation(rank_hits_module):
+    hits = make_hits([
+        ("A", "X", 100),
+        ("A", "Y", 80),
+        ("A", "Z", 60),
+        ("B", "X", 40),
+        ("C", "W", 20),
+    ])
+
+    lookup = pd.DataFrame({
+        "uniprot_id": ["A", "X", "Y"],
+        "cluster_id": ["R1", "R1", "R2"],
+    })
+
+    annotated = rank_hits_module.annotate_afdb(
+        hits, lookup
+    )
+
+    same = annotated["orthology_afdb_same_cluster"]
+
+    assert same.iloc[0] == True
+    assert same.iloc[1] == False
+    assert same.iloc[2:].isna().all()
+
+    assert pd.api.types.is_bool_dtype(same.dtype)
+    assert len(annotated) == len(hits)
+
+    pd.testing.assert_frame_equal(
+        annotated[hits.columns],
+        hits,
+    )
+
+
+def test_afdb_annotation_disabled(rank_hits_module):
+    hits = make_hits([("A", "X", 100)])
+
+    annotated = rank_hits_module.annotate_afdb(hits)
+
+    columns = [
+        "target_protein_afdb_cluster_id",
+        "ortholog_afdb_cluster_id",
+        "orthology_afdb_same_cluster",
+    ]
+
+    assert annotated[columns].isna().all().all()
+    assert len(annotated) == len(hits)
+
+
+def test_afdb_conflicting_memberships(rank_hits_module):
+    hits = make_hits([("A", "X", 100)])
+
+    lookup = pd.DataFrame({
+        "uniprot_id": ["A", "A"],
+        "cluster_id": ["R1", "R2"],
+    })
+
+    with pytest.raises(ValueError):
+        rank_hits_module.annotate_afdb(hits, lookup)

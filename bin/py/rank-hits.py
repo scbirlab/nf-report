@@ -153,6 +153,48 @@ def rank_hits(
     return ranked[original_columns + RANK_COLUMNS]
 
 
+def annotate_afdb(
+    ranked: pd.DataFrame,
+    lookup: pd.DataFrame | None = None,
+):
+    ranked = ranked.copy(deep=False)
+
+    if lookup is None:
+        target = pd.Series(
+            pd.NA,
+            index=ranked.index,
+            dtype="string",
+        )
+        ortholog = target.copy()
+
+    else:
+        mapping = lookup.set_index("uniprot_id")["cluster_id"]
+
+        if not mapping.index.is_unique:
+            raise ValueError("Non-unique UniProt IDs in AFDB cluster lookup")
+        target = (
+            ranked["target_protein_uniprot_id"]
+            .map(mapping)
+            .astype("string")
+        )
+
+        ortholog = (
+            ranked["ortholog_uniprot_id"]
+            .map(mapping)
+            .astype("string")
+        )
+
+    ranked = ranked.assign(
+        target_protein_afdb_cluster_id=target,
+        ortholog_afdb_cluster_id=ortholog,
+        orthology_afdb_same_cluster=lambda x: (
+            x["target_protein_afdb_cluster_id"] == x["ortholog_afdb_cluster_id"]
+        ),
+    )
+
+    return ranked
+
+
 if __name__ == "__main__":
 
     import polars as pl
@@ -163,7 +205,7 @@ if __name__ == "__main__":
     MAX_HITS = int(sys.argv[4])
 
     hits = pl.scan_csv(HITS, separator="\t").collect().to_pandas()
-    print_err(f"{hits.shape=}")
+    print_err(f"[INFO] {hits.shape=}")
     targets = pl.scan_csv(
         TARGETS,
         separator="\t",
@@ -183,7 +225,44 @@ if __name__ == "__main__":
         ).collect().to_pandas(),
         max_hits=int(MAX_HITS),  # 0 = uncapped
     )
+    lookup = None
+
+    if len(sys.argv) > 5:
+        accessions = (
+            pd.concat(
+                [ranked[c] for c in PAIR_COLUMNS],
+                ignore_index=True,
+            )
+            .dropna()
+            .unique()
+            .tolist()
+        )
+
+        lookup = (
+            pl.scan_csv(
+                sys.argv[5], 
+                separator="\t",
+            )
+            .join(
+                pl.DataFrame(
+                    {"uniprot_id": accessions},
+                    schema={"uniprot_id": pl.String},
+                ).lazy(),
+                on="uniprot_id",
+                how="semi",
+            )
+            .collect()
+            .to_pandas()
+        )
+        ranked = annotate_afdb(ranked, lookup)
+        print_err(
+            "[INFO] AFDB cluster co-membership:\n"
+            + str(
+                ranked["orthology_afdb_same_cluster"]
+                .value_counts(dropna=False)
+            )
+        )
     ranked.to_csv("orthology.tsv.gz", sep="\t", index=False)
 
-    print_err(f"{ranked.shape=}")
-    print_err(f"{ranked['orthology_is_best_forward_hit'].sum()=} {ranked['orthology_is_restricted_rbh'].sum()=}")
+    print_err(f"[INFO] {ranked.shape=}")
+    print_err(f"[INFO] {ranked['orthology_is_best_forward_hit'].sum()=} {ranked['orthology_is_restricted_rbh'].sum()=}")
