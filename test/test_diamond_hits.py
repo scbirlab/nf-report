@@ -138,7 +138,13 @@ workflow {{
         Diamond.out.data
             .combine(Channel.fromPath("{work}/chembl_targets.tsv.gz"))
             .combine(Channel.fromPath("{work}/chembl_proteins.tsv.gz")),
-        Channel.value(params.diamond_max_hits),
+        Channel.value( file(
+            "{ROOT}/bin/py/rank-hits.py", 
+            checkIfExists: true,
+        ) ),
+        Channel.value( params.diamond_max_hits ),
+        file("{ROOT}/assets/placeholder", checkIfExists: true),
+        Channel.value( params.afdb_clusters != null ),
     )
 }}
 """)
