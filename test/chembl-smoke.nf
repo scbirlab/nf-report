@@ -44,7 +44,7 @@ process CheckChemblFixture {
     import json
 
     with open('${provenance}') as f:
-    metadata = json.load(f)
+        metadata = json.load(f)
     assert metadata['chembl_db_version'] == 'ChEMBL_FIXTURE'
     assert metadata['creation_date'] == '2000-01-01'
     assert metadata['comments'] == 'Synthetic CI fixture, not a ChEMBL release'
