@@ -1,3 +1,249 @@
+process DescribeProvenance {
+
+    label 'big_mem'
+
+    publishDir(
+        "${params.outputs}/orthology/provenance",
+        mode: 'copy',
+    )
+
+    input:
+    tuple val( taxon_ids ), 
+        path(tables, stageAs: 'ranked-????/*')
+    path target_taxonomy
+    path ortholog_taxonomy
+    path proteins
+    path driver
+    val coverage_column
+
+    output:
+    path 'orthology-provenance.tsv', emit: summary
+    path 'plots/*', emit: plots
+
+    script:
+    assert coverage_column in [
+        'orthology_pass_coverage',
+        'orthology_pass_target_coverage',
+        'orthology_pass_ortholog_coverage',
+        'orthology_pass_geometric_coverage',
+    ]
+
+    def staged = tables instanceof List 
+        ? tables 
+        : [tables]
+    assert staged.size() == taxon_ids.size()
+    assert taxon_ids.every { it.toString() ==~ /[0-9]+/ }
+
+    def manifest = staged
+        .withIndex()
+        .collect { p, i ->
+            "('${p}', '${taxon_ids[i]}')"
+        }
+        .join(',\\n')
+
+    """
+    set -euox pipefail
+
+    duckdb -bail << 'EOF'
+
+    SET threads = ${task.cpus};
+
+    CREATE TEMP VIEW partitions AS
+        SELECT *
+        FROM (VALUES
+            ${manifest}
+        ) AS t(filename, ortholog_taxon_id);
+
+    CREATE TEMP TABLE hits AS
+        SELECT DISTINCT
+            COALESCE(h.target_taxon_id, 'Unknown')
+                AS target_taxon_id,
+            h.target_protein_uniprot_id,
+            p.ortholog_taxon_id,
+            h.ortholog_uniprot_id,
+            h.${coverage_column}::BOOLEAN AS pass_coverage,
+            h.orthology_is_best_forward_hit::BOOLEAN AS bh,
+            h.orthology_is_restricted_rbh::BOOLEAN AS rbh
+        FROM read_csv(
+            'ranked-*/*.tsv.gz',
+            delim = '\\t',
+            header = true,
+            all_varchar = true,
+            filename = true
+        ) AS h
+        LEFT JOIN partitions AS p
+            ON h.filename = p.filename;
+
+    -- Never silently lose the ortholog taxon assignment.
+    SELECT CASE
+        WHEN count(*) = 0 THEN 1
+        ELSE error('Unmatched orthology partition')
+    END
+    FROM hits
+    WHERE ortholog_taxon_id IS NULL;
+
+    CREATE TEMP TABLE populations AS
+        SELECT DISTINCT
+            h.target_taxon_id,
+            h.target_protein_uniprot_id,
+            h.ortholog_taxon_id,
+            h.ortholog_uniprot_id,
+            p.population
+        FROM hits AS h
+        CROSS JOIN LATERAL (
+            VALUES
+                ('All', true),
+                ('Coverage', h.pass_coverage),
+                ('BH', h.bh),
+                ('RBH', h.rbh)
+        ) AS p(population, keep)
+        WHERE p.keep IS TRUE;
+
+    DROP TABLE hits;
+
+    CREATE TEMP TABLE target_tax AS
+        SELECT
+            target_taxon_id,
+            min(domain) AS domain,
+            min(species) AS species,
+            CASE
+                WHEN count(DISTINCT target_taxon_l1) > 1
+                    THEN 'Ambiguous'
+                ELSE COALESCE(min(target_taxon_l1), 'Unknown')
+            END AS target_taxon_l1,
+
+            CASE
+                WHEN count(DISTINCT target_taxon_l2) > 1
+                    THEN 'Ambiguous'
+                ELSE COALESCE(min(target_taxon_l2), 'Unknown')
+            END AS target_taxon_l2
+
+        FROM read_csv(
+            '${target_taxonomy}',
+            header = true,
+            all_varchar = true
+        )
+        GROUP BY target_taxon_id;
+
+    CREATE TEMP TABLE ortholog_tax AS
+        SELECT
+            organism_id AS ortholog_taxon_id,
+            min("class") AS ortholog_class,
+            min("order") AS ortholog_order
+        FROM read_csv(
+            '${ortholog_taxonomy}',
+            header = true,
+            all_varchar = true
+        )
+        GROUP BY organism_id;
+
+    CREATE TEMP TABLE summary AS
+        SELECT
+            p.population,
+            p.target_taxon_id,
+
+            count(DISTINCT p.target_protein_uniprot_id)
+                AS n_target_proteins,
+
+            count(DISTINCT p.ortholog_taxon_id)
+                AS n_ortholog_taxa,
+
+            count(DISTINCT t.ortholog_class)
+                AS n_ortholog_classes,
+
+            count(DISTINCT t.ortholog_order)
+                AS n_ortholog_orders,
+
+            count(DISTINCT (
+                p.ortholog_taxon_id,
+                p.ortholog_uniprot_id
+            )) AS n_ortholog_proteins,
+
+            count(*) AS n_protein_pairs
+
+        FROM populations AS p
+
+        LEFT JOIN ortholog_tax AS t
+            USING (ortholog_taxon_id)
+
+        GROUP BY ALL;
+
+    -- Count EC numbers among the contributing target proteins.
+    CREATE TEMP TABLE ec_counts AS
+        WITH target_ec AS (
+            SELECT DISTINCT
+                target_protein_uniprot_id,
+                unnest(
+                    string_split(target_protein_ec_numbers, ';')
+                ) AS ec_number
+            FROM read_csv(
+                '${proteins}',
+                delim = '\\t',
+                header = true,
+                all_varchar = true
+            )
+            WHERE target_protein_ec_numbers IS NOT NULL
+        ),
+        contributing_targets AS (
+            SELECT DISTINCT
+                population,
+                target_taxon_id,
+                target_protein_uniprot_id
+            FROM populations
+        )
+        SELECT
+            t.population,
+            t.target_taxon_id,
+            count(DISTINCT e.ec_number)
+                FILTER (WHERE e.ec_number != '') AS n_ec_numbers
+        FROM contributing_targets AS t
+        LEFT JOIN target_ec AS e
+            USING (target_protein_uniprot_id)
+        GROUP BY ALL;
+
+    COPY (
+        SELECT
+            s.*,
+            COALESCE(e.n_ec_numbers, 0) AS n_ec_numbers,
+
+            COALESCE(t.species, s.target_taxon_id)
+                AS target_organism_name,
+
+            COALESCE(t.target_taxon_l1, 'Unknown')
+                AS target_taxon_l1,
+
+            COALESCE(t.target_taxon_l2, 'Unknown')
+                AS target_taxon_l2,
+
+            NULLIF(s.target_taxon_id, 'Unknown') = '9606'
+                AS target_is_human,
+
+            lower(NULLIF(t.domain, '')) = 'bacteria'
+                AS target_is_bacteria
+
+        FROM summary AS s
+
+        LEFT JOIN target_tax AS t
+            USING (target_taxon_id)
+
+        LEFT JOIN ec_counts AS e
+            USING (population, target_taxon_id)
+
+        ORDER BY population, target_taxon_id
+
+    ) TO 'orthology-provenance.tsv' (
+        HEADER,
+        DELIMITER '\\t'
+    );
+
+    EOF
+
+    python "${driver}" orthology-provenance.tsv
+
+    """
+}
+
+
 process describe_provenance {
 
     tag "${id}"

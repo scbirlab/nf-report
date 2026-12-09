@@ -44,7 +44,7 @@ process TaxonRanks {
     val args
     
     output:
-    path "taxonomy.csv"
+    path "taxonomy.tsv"
 
     script:
     """
@@ -52,25 +52,24 @@ process TaxonRanks {
 
     tax_id_col=\$(head -n1 "${table}" | tr ${args.sep} \$'\\n' | grep -nxF "${args.col}" | cut -d: -f1)
 
-    head -n1 "${table}" \
-    | awk -F${args.sep} -v OFS=, -v col="\$tax_id_col" '
+    head -n1 "${table}" \\
+    | awk -F${args.sep} -v OFS='\\t' -v col="\$tax_id_col" '
         { 
             print \$col, "domain", "kingdom", "phylum", "class", "order", "family", "genus", "species", "subspecies", "strain"
         }
-        ' \
-    > "taxonomy.csv"
+        ' \\
+    > "taxonomy.tsv"
 
-    tail -n+2 "${table}" \
-    | cut -f"\$tax_id_col" -d${args.sep} \
-    | sort -u -n \
-    | taxonkit reformat \
-        --data-dir "${taxonkit_db}" \
-        --threads "${task.cpus}" \
-        -I 1 \
-        --pseudo-strain \
-        -f '{d},{K},{p},{c},{o},{f},{g},{s},{S},{t}' \
-    | tr \$'\\t' , \
-    >> "taxonomy.csv"
+    tail -n+2 "${table}" \\
+    | cut -f"\$tax_id_col" -d${args.sep} \\
+    | sort -u -n \\
+    | taxonkit reformat \\
+        --data-dir "${taxonkit_db}" \\
+        --threads "${task.cpus}" \\
+        -I 1 \\
+        --pseudo-strain \\
+        -f '{d}\\t{K}\\t{p}\\t{c}\\t{o}\\t{f}\\t{g}\\t{s}\\t{S}\\t{t}' \\
+    >> "taxonomy.tsv"
 
     """
 }

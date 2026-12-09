@@ -19,29 +19,13 @@ include {
 workflow InteractionInfo {
 
     take:
-    proteins_ch
-    orthology_ch
+    targets_ch
     chembl_version
     chembl_db
     
     main:
-    MergeTables(
-        proteins_ch
-            .combine( 
-                orthology_ch
-                    .map { v -> v[-1] }
-                    .collect(),
-            )
-            .map { v -> ["all"] + v},
-        Channel.value( [
-            how: "inner",
-            key: ["target_protein_uniprot_id"],
-            retain: ["target_chembl_id", "target_protein_uniprot_id"],
-            validate: "m:m",
-        ] )
-    )
     ChemblAssayCmpds(
-        MergeTables.out.map { v -> v[-1] },
+        targets_ch,
         Channel.value( "target_chembl_id" ),
         chembl_version,
         chembl_db,

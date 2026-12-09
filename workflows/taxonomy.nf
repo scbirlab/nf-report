@@ -3,8 +3,10 @@ include {
 } from '../modules/chembl/taxonomy.nf'
 include { 
    TaxonRanks;
-   TaxonRanks as ChemblTaxon;
 } from '../modules/taxonkit.nf'
+include { 
+   MergeTables;
+} from '../modules/utils.nf'
 
 workflow OrthologTaxonomy {
 
@@ -49,8 +51,20 @@ workflow TargetTaxonomy {
             sep: "\$'\\t'",
         ] ),
     )
+    MergeTables(
+        ChemblTargetTaxonomy.out
+            .combine( TaxonRanks.out )
+            .map { v -> ["target_taxonomy"] + v },
+        Channel.value( [
+            how: "left",
+            key: ["target_taxon_id"],
+            validate: "1:1",
+            dir: "tables",
+            filename: "target_taxonomy.tsv.gz",
+        ] ),
+    )
 
     emit:
-    TaxonRanks.out
+    MergeTables.out.map { v -> v[-1] }
 
 }

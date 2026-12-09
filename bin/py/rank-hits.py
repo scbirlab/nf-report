@@ -150,6 +150,30 @@ def rank_hits(
             orthology_is_restricted_rbh=lambda x: x["orthology_is_best_forward_hit"].astype("boolean") & (x["orthology_reverse_rank"] == 1),
         )
     )
+    ranked = ranked.assign(
+        orthology_geometric_coverage=lambda x: (
+            x["orthology_target_coverage"]
+            * x["orthology_ortholog_coverage"]
+        ) ** .5,
+        orthology_min_coverage=lambda x: x[[
+            "orthology_target_coverage",
+            "orthology_ortholog_coverage",
+        ]].min(axis=1, skipna=False),
+        orthology_length_ratio=lambda x: (
+            x[[
+                "target_protein_length",
+                "ortholog_length",
+            ]].min(axis=1, skipna=False)
+            / x[[
+                "target_protein_length",
+                "ortholog_length",
+            ]].max(axis=1, skipna=False)
+        ),
+        orthology_coverage_adjusted_identity=lambda x: (
+            x["orthology_identity"]
+            * x["orthology_geometric_coverage"]
+        ),
+    )
     return ranked[original_columns + RANK_COLUMNS]
 
 
