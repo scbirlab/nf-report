@@ -9,10 +9,10 @@ process DescribeProvenance {
 
     input:
     tuple val( taxon_ids ), 
-        path(tables, stageAs: 'ranked-????/*')
-    path target_taxonomy
-    path ortholog_taxonomy
-    path proteins
+        path( tables, stageAs: 'ranked-????/*' )
+    path target_taxonomy, stageAs: 'target_taxonomy.tsv'
+    path ortholog_taxonomy, stageAs: 'ortholog_taxonomy.tsv'
+    path proteins, stageAs: 'protein.tsv.gz'
     path driver
     val coverage_column
 

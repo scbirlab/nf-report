@@ -91,10 +91,6 @@ include {
 include { 
    factorise_nmf;
 } from './modules/nmf.nf'
-include { 
-   SummarizeOrthology;
-   FindCoverageCutoff;
-} from './modules/orthology.nf'
 include {
    DescribeProvenance;
 } from './modules/provenance.nf'
@@ -107,19 +103,11 @@ include {
    umaps_of_rbh_nmf;
 } from './modules/umap.nf'
 include { 
-   StackTables;
-   StackTables as stack_tables2;
-   StackTables as stack_tables3;
    StackTables as stack_tables4;
-   StackTables as stack_tables5;
-   filter_target_list;
    make_rbh_matrix;
    merge_tox_gnomad;
-   MergeTables;
-   MergeTables as merge_tables2;
-   MergeTables as merge_tables3;
-   MergeTables as merge_tables4;
 } from './modules/utils.nf'
+
 
 include {
    Setup;
@@ -244,12 +232,17 @@ workflow {
 
    }
 
-   // SummarizeOrthology(
-   //    RankHits.out.collect { v -> v[-1] }
-   //       .combine(
-   //          OrthologInfo.out.collect { v -> v[-1] },
-   //       ),
-   // )
+   if ( params.metapaths ) {
+
+      MetaPaths(
+         orthology_ch.hits,
+         params.inhibitors ? interaction_ch : Channel.empty(),
+         CompileMetapathSpec.out.plan,
+         targets.targets,
+         targets.proteins,
+      )
+
+   }
 
    // stack_tables4.out
    //    .combine( TaxonRanks.out )

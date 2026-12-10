@@ -17,6 +17,7 @@ RANK_COLUMNS = [
     "orthology_reverse_rank_uncertain",
     "orthology_is_best_forward_hit",
     "orthology_is_restricted_rbh",
+    "orthology_is_pseudo_rbh",
 ]
 COVERAGE_COLUMNS = [
     "orthology_geometric_coverage",
@@ -61,6 +62,49 @@ def _reverse_rank_uncertain(ranked: pd.DataFrame, score: str):
             if ceiling is not None:
                 uncertain.loc[group.index] = (group[score] <= ceiling).to_numpy()
     return uncertain
+
+
+def annotate_pseudo_rbh(ranked: pd.DataFrame) -> pd.Series:
+    """Historical sequential bit-score winners within each source taxon."""
+    groups = ["target_taxon_id"]
+
+    if "ortholog_taxon_id" in ranked:
+        groups.append("ortholog_taxon_id")
+
+    known = ranked[groups].notna().all(axis=1)
+    result = pd.Series(
+        pd.NA,
+        index=ranked.index,
+        dtype="boolean",
+    )
+
+    result.loc[known] = False
+    candidates = ranked.loc[
+        known 
+        & ranked["orthology_bit_score"].notna()
+    ]
+    winners = (
+        candidates
+        .sort_values(
+            [
+                "orthology_bit_score",
+                "target_protein_uniprot_id",
+                "ortholog_uniprot_id",
+            ],
+            kind="stable",
+        )
+        .groupby(
+            groups + ["target_protein_uniprot_id"]
+        )
+        .tail(1)
+        .groupby(
+            groups + ["ortholog_uniprot_id"]
+        )
+        .tail(1)
+    )
+
+    result.loc[winners.index] = True
+    return result
 
 
 def rank_hits(
@@ -159,6 +203,7 @@ def rank_hits(
             orthology_is_best_forward_hit=(ranked["orthology_forward_rank"] == 1).astype("boolean"),
             # nullable: NA when this is a best hit whose reverse rank is unknown (no taxon)
             orthology_is_restricted_rbh=lambda x: x["orthology_is_best_forward_hit"].astype("boolean") & (x["orthology_reverse_rank"] == 1),
+            orthology_is_pseudo_rbh=annotate_pseudo_rbh(ranked),
         )
     )
     return ranked[original_columns + RANK_COLUMNS]
