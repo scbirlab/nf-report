@@ -130,6 +130,9 @@ include {
    CompoundInfo;
    InteractionInfo;
 } from './workflows/compounds.nf'
+include {
+   MetaPaths;
+} from './workflows/metapaths.nf'
 
 
 workflow {
@@ -236,10 +239,16 @@ workflow {
 
       MetaPaths(
          orthology_ch.hits,
-         params.inhibitors ? interaction_ch : Channel.empty(),
-         CompileMetapathSpec.out.plan,
+         orthology_ch.target_protein_search_manifest,
+         params.inhibitors
+            ? interaction_ch
+            : Channel.empty(),
          targets.targets,
          targets.proteins,
+         Channel.value( file(
+            params.metapath_spec,
+            checkIfExists: true,
+         ) ),
       )
 
    }

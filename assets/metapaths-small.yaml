@@ -1,0 +1,141 @@
+version: 1
+
+metapath:
+
+  path:
+    - molecule
+    - interacts
+    - target
+    - contains
+    - target_protein
+    - aligns
+    - ortholog
+    - belongs_to
+    - ortholog_taxon
+
+  sources:
+    - target_protein
+  sinks:
+    - ortholog
+
+  keys:
+    molecule: [molecule_chembl_id]
+    target: [target_chembl_id]
+    target_protein: [target_protein_uniprot_id]
+    ortholog: [ortholog_taxon_id, ortholog_uniprot_id]
+    ortholog_taxon: [ortholog_taxon_id]
+
+
+predicates:
+
+  target:
+
+    target_type:
+      single: target_type = 'SINGLE PROTEIN'
+      complex: target_type IN ('PROTEIN COMPLEX', 'PROTEIN COMPLEX GROUP')
+      family: target_type = 'PROTEIN FAMILY'
+      nonsingle: target_type != 'SINGLE PROTEIN'
+
+  interacts:
+
+    interaction:
+      mechanism: interaction_is_mechanism IS TRUE
+      inhibitory: interaction_mechanism_is_inhibitor IS TRUE
+      binding: interaction_from_binding_assay IS TRUE
+      functional: interaction_from_functional_assay IS TRUE
+      confident: interaction_is_confident_assay IS TRUE
+      confidence9: interaction_pchembl_direct_max IS NOT NULL
+
+  contains:
+
+    component:
+      direct: target_protein_is_homologue IS FALSE
+      homologous: target_protein_is_homologue IS TRUE
+
+  aligns:
+
+    coverage:
+      pass: orthology_pass_coverage IS TRUE
+
+    rank:
+      bh: orthology_is_best_forward_hit IS TRUE
+      pseudo_rbh: orthology_is_pseudo_rbh IS TRUE
+      restricted_rbh: orthology_is_restricted_rbh IS TRUE
+
+    structure:
+      same: orthology_afdb_same_cluster IS TRUE
+      different: orthology_afdb_same_cluster IS FALSE
+      unknown: orthology_afdb_same_cluster IS NULL
+
+  ortholog:
+
+    essentiality:
+      essential: ortholog_is_essential IS TRUE
+      nonessential: ortholog_is_essential IS FALSE
+      unknown: ortholog_is_essential IS NULL
+
+
+features:
+
+  ortholog:
+
+    n_orthologs:
+      reduce: count
+
+  aligns:
+
+    max_identity:
+      value: orthology_identity
+      reduce: max
+
+    max_coverage_adjusted_identity:
+      value: orthology_coverage_adjusted_identity
+      reduce: max
+
+    max_geometric_coverage:
+      value: orthology_geometric_coverage
+      reduce: max
+
+    mean_identity:
+      value: orthology_identity
+      reduce: [max, avg]
+      
+    median_identity:
+      value: orthology_identity
+      reduce: [max, median]
+
+    identity_at_max_bit_score:
+      value: orthology_identity
+      select_by: orthology_bit_score
+      
+
+  interacts:
+
+    max_pchembl:
+      value: interaction_pchembl_max
+      reduce: max
+
+    max_confident_pchembl:
+      value: interaction_pchembl_confident_max
+      reduce: max
+
+    max_direct_pchembl:
+      value: interaction_pchembl_direct_max
+      reduce: max
+
+    pchembl_at_max_identity:
+      value: interaction_pchembl_max
+      select_by: orthology_identity
+
+    identity_at_max_pchembl:
+      value: orthology_identity
+      select_by: interaction_pchembl_max
+  
+
+refinements:
+
+  singles: true
+
+  crosses: []
+
+  exclusions: []

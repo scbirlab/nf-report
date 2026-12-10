@@ -1,6 +1,8 @@
 include {
-   CompileMetapathSpec;
-   GenerateMetapathFeatures;
+    CompileMetapaths;
+    GenerateMetapathSQL;
+    GenerateMetapathFeatures;
+    GenerateSourceAttributes;
 } from '../modules/metapaths.nf'
 
 
@@ -8,61 +10,68 @@ workflow MetaPaths {
 
     take:
     orthology_ch
+    search_manifest
     interaction_ch
-    metapath_spec
     targets
     proteins
+    metapath_spec
 
     main:
     CompileMetapaths(
-        Channel.value( file(
-            params.metapath_spec,
-            checkIfExists: true,
-        ) ),
+        metapath_spec,
         Channel.value( file(
             "${projectDir}/bin/py/compile-metapaths.py",
             checkIfExists: true,
         ) ),
-        Channel.value( params.metapath_tier ),
         Channel.value( params.min_pchembl ),
     )
 
+    GenerateMetapathSQL(
+        CompileMetapaths.out.plan.first(),
+        Channel.value( file(
+            "${projectDir}/bin/py/generate-metapath-sql.py",
+            checkIfExists: true,
+        ) ),
+        Channel.value( file(
+            "${projectDir}/bin/sql/metapath-relations.sql",
+            checkIfExists: true,
+        ) ),
+        Channel.value( file(
+            "${projectDir}/bin/sql/metapath-molecule-relations.sql",
+            checkIfExists: true,
+        ) ),
+    )
+
     interaction_input = params.inhibitors
-        ? interaction_ch
-        : Channel.value( file( 
-            "${projectDir}/assets/placeholder"
+        ? interaction_ch.first()
+        : Channel.value( file(
+            "${projectDir}/assets/placeholder",
+            checkIfExists: true,
         ) )
 
     essentiality_input = Channel.value(
         params.essentiality
-        ? file( params.essentiality, checkIfExists: true )
-        : file( "${projectDir}/assets/placeholder" )
+        ? file(
+            params.essentiality,
+            checkIfExists: true,
+        )
+        : file(
+            "${projectDir}/assets/placeholder",
+            checkIfExists: true,
+        )
     )
 
     GenerateMetapathFeatures(
         orthology_ch,
-        metapath_spec,
+        GenerateMetapathSQL.out.sql,
         targets,
         proteins,
-
         interaction_input,
         essentiality_input,
-
-        Channel.value( file(
-            "${projectDir}/bin/py/generate-metapath-features.py",
-            checkIfExists: true,
-        )),
-        Channel.value( file(
-            "${projectDir}/bin/py/metapath_features.py",
-            checkIfExists: true,
-        ) ),
-        Channel.value( file(
-            "${projectDir}/bin/py/metapath_relations.py",
-            checkIfExists: true,
-        ) ),
-
+        search_manifest,
         Channel.value( params.inhibitors ),
         Channel.value( params.essentiality != null ),
+        Channel.value( params.diamond_max_hits ),
     )
 
     GenerateSourceAttributes(
@@ -70,14 +79,17 @@ workflow MetaPaths {
         proteins,
         interaction_input,
         Channel.value( file(
-            "${projectDir}/bin/py/generate-source-attributes.py"),
+            "${projectDir}/bin/py/generate-source-attributes.py",
             checkIfExists: true,
-        ),
+        ) ),
         Channel.value( params.inhibitors ),
     )
 
     emit:
     source_attr = GenerateSourceAttributes.out
     metapaths = GenerateMetapathFeatures.out.features
-    
+    metadata = GenerateMetapathFeatures.out.metadata
+    plan = CompileMetapaths.out.plan
+    sql = GenerateMetapathSQL.out.sql
+
 }

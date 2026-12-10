@@ -1,320 +1,148 @@
 version: 1
 
-path:
-  - molecule
-  - interacts
-  - target
-  - contains
-  - target_protein
-  - aligns
-  - ortholog
-  - belongs_to
-  - bacterium
+metapath:
 
-sources:
-  - molecule
-  - target
-  - target_protein
+  path:
+    - molecule
+    - interacts
+    - target
+    - contains
+    - target_protein
+    - aligns
+    - ortholog
+    - belongs_to
+    - ortholog_taxon
 
-sinks:
-  - ortholog
+  sources:
+    - target_protein
+  sinks:
+    - ortholog
 
-nodes:
-  molecule:
-    key: [molecule_chembl_id]
-    columns:
-      molecule_chembl_id: string
+  keys:
+    molecule: [molecule_chembl_id]
+    target: [target_chembl_id]
+    target_protein: [target_protein_uniprot_id]
+    ortholog: [ortholog_taxon_id, ortholog_uniprot_id]
+    ortholog_taxon: [ortholog_taxon_id]
+
+
+predicates:
 
   target:
-    key: [target_chembl_id]
-    columns:
-      target_chembl_id: string
-      target_taxon_id: integer
-      target_type: string
-    attributes:
-      target_type:
-        single: target_type = 'SINGLE PROTEIN'
-        complex: target_type IN ('PROTEIN COMPLEX', 'PROTEIN COMPLEX GROUP')
-        family: target_type = 'PROTEIN FAMILY'
-        other: target_type != 'SINGLE PROTEIN'
 
-  target_protein:
-    key: [target_protein_uniprot_id]
-    columns:
-      target_protein_uniprot_id: string
+    target_type:
+      single: target_type = 'SINGLE PROTEIN'
+      complex: target_type IN ('PROTEIN COMPLEX', 'PROTEIN COMPLEX GROUP')
+      family: target_type = 'PROTEIN FAMILY'
+      nonsingle: target_type != 'SINGLE PROTEIN'
 
-  ortholog:
-    key:
-      - ortholog_taxon_id
-      - ortholog_uniprot_id
-    columns:
-      ortholog_taxon_id: integer
-      ortholog_uniprot_id: string
-      ortholog_is_essential: boolean
-    attributes:
-      essentiality:
-        essential: ortholog_is_essential IS TRUE
-        nonessential: ortholog_is_essential IS FALSE
-        unknown: ortholog_is_essential IS NULL
-
-  bacterium:
-    key: [ortholog_taxon_id]
-    columns:
-      ortholog_taxon_id: integer
-
-edges:
   interacts:
-    from: molecule
-    to: target
 
-    columns:
-      interaction_is_mechanism: boolean
-      interaction_mechanism_is_inhibitor: boolean
-      interaction_from_binding_assay: boolean
-      interaction_from_functional_assay: boolean
-      interaction_is_confident_assay: boolean
-      interaction_assay_confidence_max: integer
-      interaction_pchembl_max: float
-      interaction_pchembl_confident_max: float
-      interaction_pchembl_direct_max: float
-
-    attributes:
-      interaction:
-        mechanism: interaction_is_mechanism IS TRUE
-        inhibitory: interaction_mechanism_is_inhibitor IS TRUE
-        binding: interaction_from_binding_assay IS TRUE
-        functional: interaction_from_functional_assay IS TRUE
-        confident: interaction_is_confident_assay IS TRUE
-        direct: interaction_pchembl_direct_max IS NOT NULL
-        ambiguous: interaction_is_confident_assay IS TRUE AND interaction_pchembl_direct_max IS NULL
-
-    values:
-      pchembl: interaction_pchembl_max
-      confident_pchembl: interaction_pchembl_confident_max
-      direct_pchembl: interaction_pchembl_direct_max
+    interaction:
+      mechanism: interaction_is_mechanism IS TRUE
+      inhibitory: interaction_mechanism_is_inhibitor IS TRUE
+      binding: interaction_from_binding_assay IS TRUE
+      functional: interaction_from_functional_assay IS TRUE
+      confident: interaction_is_confident_assay IS TRUE
+      confidence9: interaction_pchembl_direct_max IS NOT NULL
 
   contains:
-    from: target
-    to: target_protein
 
-    columns:
-      target_protein_component_id: integer
-      target_protein_is_homologue: boolean
-
-    attributes:
-      component:
-        direct: interaction_pchembl_direct_max IS FALSE
-        homologous: target_protein_is_homologue IS TRUE
+    component:
+      direct: target_protein_is_homologue IS FALSE
+      homologous: target_protein_is_homologue IS TRUE
 
   aligns:
-    from: target_protein
-    to: ortholog
 
-    columns:
-      orthology_identity: float
-      orthology_bit_score: float
-      orthology_raw_score: integer
-      orthology_target_coverage: float
-      orthology_ortholog_coverage: float
-      orthology_geometric_coverage: float
-      orthology_min_coverage: float
-      orthology_coverage_adjusted_identity: float
-      orthology_length_ratio: float
-      orthology_pass_coverage: boolean
-      orthology_is_best_forward_hit: boolean
-      orthology_is_pseudo_rbh: boolean
-      orthology_is_restricted_rbh: boolean
-      orthology_afdb_same_cluster: boolean
+    coverage:
+      pass: orthology_pass_coverage IS TRUE
 
-    attributes:
-      coverage:
-        pass: orthology_pass_coverage IS TRUE
+    rank:
+      bh: orthology_is_best_forward_hit IS TRUE
+      pseudo_rbh: orthology_is_pseudo_rbh IS TRUE
+      restricted_rbh: orthology_is_restricted_rbh IS TRUE
 
-      rank:
-        bh: orthology_is_best_forward_hit IS TRUE
-        pseudo_rbh: orthology_is_pseudo_rbh IS TRUE
-        restricted_rbh: orthology_is_restricted_rbh IS TRUE
+    structure:
+      same: orthology_afdb_same_cluster IS TRUE
+      different: orthology_afdb_same_cluster IS FALSE
+      unknown: orthology_afdb_same_cluster IS NULL
 
-      structure:
-        same: orthology_afdb_same_cluster IS TRUE
-        different: orthology_afdb_same_cluster IS FALSE
-        unknown: orthology_afdb_same_cluster IS NULL
+  ortholog:
 
-    values:
-      identity: orthology_identity
-      bit_score: orthology_bit_score
-      raw_score: orthology_raw_score
-      target_coverage: orthology_target_coverage
-      ortholog_coverage: orthology_ortholog_coverage
-      geometric_coverage: orthology_geometric_coverage
-      min_coverage: orthology_min_coverage
-      coverage_adjusted_identity: orthology_coverage_adjusted_identity
-      length_ratio: orthology_length_ratio
+    essentiality:
+      essential: ortholog_is_essential IS TRUE
+      nonessential: ortholog_is_essential IS FALSE
+      unknown: ortholog_is_essential IS NULL
 
-  belongs_to:
-    from: ortholog
-    to: bacterium
 
 features:
-  baseline:
+
+  ortholog:
+
     n_orthologs:
-      function: count_distinct_endpoint
-      family: multiplicity
+      reduce: count
+
+  aligns:
+
     max_identity:
-      function: max
-      value: identity
-      endpoint: max
-      family: identity
-    identity_at_max_bit_score:
-      function: argmax
-      value: identity
-      score: bit_score
-      family: identity
+      value: orthology_identity
+      reduce: max
+
     max_coverage_adjusted_identity:
-      function: max
-      value: coverage_adjusted_identity
-      endpoint: max
-      family: identity
-    max_confident_pchembl:
-      function: max
-      value: confident_pchembl
-      endpoint: max
-      family: potency
-
-  single:
-    mean_identity:
-      function: mean
-      value: identity
-      endpoint: max
-      family: identity
-
-    median_identity:
-      function: median
-      value: identity
-      endpoint: max
-      family: identity
+      value: orthology_coverage_adjusted_identity
+      reduce: max
 
     max_geometric_coverage:
-      function: max
-      value: geometric_coverage
-      endpoint: max
-      family: coverage
+      value: orthology_geometric_coverage
+      reduce: max
+
+    mean_identity:
+      value: orthology_identity
+      reduce: [max, avg]
+      
+    median_identity:
+      value: orthology_identity
+      reduce: [max, median]
+
+    identity_at_max_bit_score:
+      value: orthology_identity
+      select_by: orthology_bit_score
+      
+
+  interacts:
 
     max_pchembl:
-      function: max
-      value: pchembl
-      endpoint: max
-      family: potency
+      value: interaction_pchembl_max
+      reduce: max
 
-  biological:
-    min_identity:
-      function: min
-      value: identity
-      endpoint: min
-      family: identity
+    max_confident_pchembl:
+      value: interaction_pchembl_confident_max
+      reduce: max
 
-    max_min_coverage:
-      function: max
-      value: min_coverage
-      endpoint: max
-      family: coverage
-
-    max_length_ratio:
-      function: max
-      value: length_ratio
-      endpoint: max
-      family: length
+    max_direct_pchembl:
+      value: interaction_pchembl_direct_max
+      reduce: max
 
     pchembl_at_max_identity:
-      function: argmax
-      value: pchembl
-      score: identity
-      family: potency
-
-    confident_pchembl_at_max_identity:
-      function: argmax
-      value: confident_pchembl
-      score: identity
-      family: potency
+      value: interaction_pchembl_max
+      select_by: orthology_identity
 
     identity_at_max_pchembl:
-      function: argmax
-      value: identity
-      score: pchembl
-      family: identity
+      value: orthology_identity
+      select_by: interaction_pchembl_max
+  
 
-tiers:
-  baseline:
-    refinements:
-      - {}
-      - rank: pseudo_rbh
-      - rank: restricted_rbh
-      - coverage: pass
-      - rank: pseudo_rbh
-        coverage: pass
-      - interaction: confident
+refinements:
 
-  single:
-    max_groups: 1
+  singles: true
 
-  biological:
-    crosses:
-      - [coverage, rank]
-      - [rank, essentiality]
-      - [coverage, essentiality]
-      - [interaction, essentiality]
-      - [interaction, rank]
-      - [interaction, component]
-      - [interaction, target_type]
-      - [structure, rank]
+  crosses:
+    - [coverage, rank]
+    - [rank, essentiality]
+    - [coverage, essentiality]
+    - [interaction, essentiality]
+    - [interaction, rank]
+    - [interaction, component]
+    - [structure, rank]
 
-  exhaustive:
-    full_cartesian: true
-
-exclusions: []
-
-implications:
-  rank.restricted_rbh:
-    - rank.bh
-
-  interaction.inhibitory:
-    - interaction.mechanism
-
-  interaction.direct:
-    - interaction.confident
-
-absence:
-  searched_no_match:
-    count: 0
-    quantitative: null
-
-  unavailable:
-    count: null
-    quantitative: null
-
-  annotation_unknown:
-    boolean: null
-
-source_attributes:
-  molecule:
-
-    n_targets:
-      distinct: target_chembl_id
-
-    n_target_proteins:
-      distinct: target_protein_uniprot_id
-
-    n_mechanism_targets:
-      distinct: target_chembl_id
-      predicate: interaction.mechanism
-
-    n_inhibitory_targets:
-      distinct: target_chembl_id
-      predicate: interaction.inhibitory
-
-  target:
-    n_components:
-      distinct: target_protein_component_id
-
-    n_target_proteins:
-      distinct: target_protein_uniprot_id
+  exclusions: []

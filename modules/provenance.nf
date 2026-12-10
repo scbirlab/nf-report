@@ -10,7 +10,7 @@ process DescribeProvenance {
     input:
     tuple val( taxon_ids ), 
         path( tables, stageAs: 'ranked-????/*' )
-    path target_taxonomy, stageAs: 'target_taxonomy.tsv'
+    path target_taxonomy, stageAs: 'target_taxonomy.tsv.gz'
     path ortholog_taxonomy, stageAs: 'ortholog_taxonomy.tsv'
     path proteins, stageAs: 'protein.tsv.gz'
     path driver
@@ -121,7 +121,8 @@ process DescribeProvenance {
         FROM read_csv(
             '${target_taxonomy}',
             header = true,
-            all_varchar = true
+            all_varchar = true,
+            delim = '\t'
         )
         GROUP BY target_taxon_id;
 
@@ -133,7 +134,8 @@ process DescribeProvenance {
         FROM read_csv(
             '${ortholog_taxonomy}',
             header = true,
-            all_varchar = true
+            all_varchar = true,
+            delim = '\t'
         )
         GROUP BY organism_id;
 

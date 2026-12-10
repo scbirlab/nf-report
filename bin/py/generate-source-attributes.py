@@ -65,9 +65,10 @@ def main():
         )
     )
 
-    target_attributes.sink_parquet(
-        output / "target_attributes.parquet",
-        compression="zstd",
+    target_attributes.sink_csv(
+        output / "target_attributes.tsv.gz",
+        separator="\t",
+        compression="gzip",
     )
 
     if args.interactions is None:

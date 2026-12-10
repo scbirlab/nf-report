@@ -81,13 +81,13 @@ def annotate_pseudo_rbh(ranked: pd.DataFrame) -> pd.Series:
     result.loc[known] = False
     candidates = ranked.loc[
         known 
-        & ranked["orthology_bit_score"].notna()
+        & ranked["orthology_raw_score"].notna()
     ]
     winners = (
         candidates
         .sort_values(
             [
-                "orthology_bit_score",
+                "orthology_raw_score",
                 "target_protein_uniprot_id",
                 "ortholog_uniprot_id",
             ],

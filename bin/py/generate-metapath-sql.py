@@ -1,0 +1,411 @@
+#!/usr/bin/env python
+
+import argparse
+import hashlib
+import json
+import shutil
+from pathlib import Path
+
+
+ROUTE_TIE_COLUMNS = {
+    "target_protein": [
+        "target_protein_uniprot_id",
+        "target_taxon_id",
+    ],
+    "target": [
+        "target_protein_uniprot_id",
+        "target_taxon_id",
+        "target_protein_component_id",
+    ],
+    "molecule": [
+        "target_chembl_id",
+        "target_protein_uniprot_id",
+        "target_taxon_id",
+        "target_protein_component_id",
+    ],
+}
+
+
+def identifier(value):
+    return '"' + value.replace('"', '""') + '"'
+
+
+def literal(value):
+    return "'" + value.replace("'", "''") + "'"
+
+
+def columns(names):
+    return ", ".join(
+        identifier(name)
+        for name in names
+    )
+
+
+def ordering(names):
+    return ", ".join(
+        f"{identifier(name)} ASC NULLS LAST"
+        for name in names
+    )
+
+
+def projection(expressions):
+    return ",\n    ".join(expressions)
+
+
+def endpoint_expression(
+    feature,
+    predicate,
+    tie_columns,
+):
+
+    name = identifier(feature["name"])
+
+    if "select_by" in feature:
+
+        value = feature["value"]
+        score = feature["select_by"]
+
+        expression = (
+            "ARG_MAX("
+            "STRUCT_PACK("
+            f"value := ({value}), "
+            f"score := ({score})"
+            "), "
+            f"({score}) "
+            f"ORDER BY {ordering(tie_columns)}"
+            ")"
+        )
+
+    elif feature["reduce"][0] == "presence":
+
+        # NULL means no qualifying path was observed.
+        expression = "MAX(1::BIGINT)"
+
+    else:
+
+        reducer = feature["reduce"][0].upper()
+        value = feature["value"]
+
+        expression = f"{reducer}(({value}))"
+
+    return (
+        f"{expression} "
+        f"FILTER (WHERE {predicate}) "
+        f"AS {name}"
+    )
+
+
+def taxon_expression(
+    feature,
+    endpoint_tie_columns,
+):
+
+    name = identifier(feature["name"])
+
+    if "select_by" in feature:
+
+        return (
+            f"ARG_MAX("
+            f"{name}, "
+            f"STRUCT_EXTRACT({name}, 'score') "
+            f"ORDER BY {ordering(endpoint_tie_columns)}"
+            f") AS {name}"
+        )
+
+    reducer = feature["reduce"][1].upper()
+
+    if feature["reduce"][0] == "presence":
+
+        # DuckDB's SUM returns NULL for an all-null
+        # population. Do not coalesce this to zero.
+        return f"SUM({name})::BIGINT AS {name}"
+
+    return f"{reducer}({name}) AS {name}"
+
+
+def export_expressions(features):
+
+    expressions = []
+
+    for feature in features:
+
+        name = identifier(feature["name"])
+
+        if "select_by" in feature:
+
+            score_name = identifier(
+                feature["name"] + "__score"
+            )
+
+            expressions.extend([
+                f"STRUCT_EXTRACT({name}, 'value') "
+                f"AS {name}",
+
+                f"STRUCT_EXTRACT({name}, 'score') "
+                f"AS {score_name}",
+            ])
+
+        else:
+
+            expressions.append(name)
+
+    return expressions
+
+
+def copy_parquet(
+    relation,
+    keys,
+    features,
+    filename,
+):
+
+    expressions = [
+        *map(identifier, keys),
+        *export_expressions(features),
+    ]
+
+    return f"""
+COPY (
+
+    SELECT
+        {projection(expressions)}
+
+    FROM {identifier(relation)}
+
+) TO {literal(filename)} (
+    FORMAT PARQUET,
+    COMPRESSION ZSTD
+);
+"""
+
+
+def generate_source_sql(
+    plan,
+    source,
+):
+
+    outputs = {
+        row["sink"]: row
+        for row in plan["outputs"]
+        if row["source"] == source
+    }
+
+    taxon_output = outputs["ortholog_taxon"]
+
+    endpoint_output = outputs.get("ortholog")
+
+    features = taxon_output["features"]
+
+    if endpoint_output is not None:
+
+        expected = [
+            feature["name"]
+            for feature in features
+        ]
+
+        actual = [
+            feature["name"]
+            for feature in endpoint_output["features"]
+        ]
+
+        if expected != actual:
+
+            raise ValueError(
+                "The current backend requires the same "
+                "feature definitions at both resolutions"
+            )
+
+    predicates = {
+        row["metapath_id"]: row["predicate"]
+        for row in taxon_output["metapaths"]
+    }
+
+    endpoint_keys = list(dict.fromkeys([
+        *plan["keys"][source],
+        *plan["keys"]["ortholog"],
+    ]))
+
+    taxon_keys = taxon_output["key"]
+
+    endpoint_tie_columns = [
+        column
+        for column in endpoint_keys
+        if column not in taxon_keys
+    ]
+
+    endpoint_table = f"{source}_endpoints"
+    taxon_table = f"{source}_taxa"
+
+    endpoint_expressions = [
+        *map(identifier, endpoint_keys),
+        *[
+            endpoint_expression(
+                feature,
+                predicates[feature["metapath_id"]],
+                ROUTE_TIE_COLUMNS[source],
+            )
+            for feature in features
+        ],
+    ]
+
+    taxon_expressions = [
+        *map(identifier, taxon_keys),
+        *[
+            taxon_expression(
+                feature,
+                endpoint_tie_columns,
+            )
+            for feature in features
+        ],
+    ]
+
+    statements = [
+
+        f"""
+-- Generated by generate-metapath-sql.py
+-- Source: {source}
+-- Specification: {plan["specification_digest"]}
+-- Plan: {plan.get("plan_digest", "unspecified")}
+""",
+
+        f"""
+CREATE TEMP TABLE {identifier(endpoint_table)} AS
+
+SELECT
+    {projection(endpoint_expressions)}
+
+FROM {identifier(source + "_routes")}
+
+GROUP BY {columns(endpoint_keys)};
+""",
+
+    ]
+
+    if endpoint_output is not None:
+
+        statements.append(
+            copy_parquet(
+                endpoint_table,
+                endpoint_keys,
+                features,
+                f"features/{source}_to_ortholog.parquet",
+            )
+        )
+
+    statements.append(f"""
+CREATE TEMP TABLE {identifier(taxon_table)} AS
+
+SELECT
+    {projection(taxon_expressions)}
+
+FROM {identifier(endpoint_table)}
+
+GROUP BY {columns(taxon_keys)};
+""")
+
+    statements.append(
+        copy_parquet(
+            taxon_table,
+            taxon_keys,
+            features,
+            f"features/{source}_to_ortholog_taxon.parquet",
+        )
+    )
+
+    statements.append(f"""
+DROP TABLE {identifier(taxon_table)};
+DROP TABLE {identifier(endpoint_table)};
+""")
+
+    return "\n".join(statements)
+
+
+def generate_sql(
+    plan,
+    relations,
+    molecule_relations,
+    output,
+):
+
+    output.mkdir(parents=True, exist_ok=True)
+
+    shutil.copyfile(
+        relations,
+        output / "relations.sql",
+    )
+
+    shutil.copyfile(
+        molecule_relations,
+        output / "molecule-relations.sql",
+    )
+
+    for source in plan["sources"]:
+
+        sql = generate_source_sql(
+            plan,
+            source,
+        )
+
+        (output / f"{source}.sql").write_text(sql)
+
+    # Retain the plan digest alongside the executable SQL.
+    (output / "plan-digest.txt").write_text(
+        plan.get("plan_digest", "") + "\n"
+    )
+
+    sql_digest = hashlib.sha256()
+
+    for path in sorted(output.glob("*.sql")):
+
+        sql_digest.update(
+            path.name.encode() + b"\0"
+        )
+
+        sql_digest.update(
+            path.read_bytes() + b"\0"
+        )
+
+    (output / "sql-digest.txt").write_text(
+        sql_digest.hexdigest() + "\n"
+    )
+    return None
+
+
+def main():
+
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument("plan", type=Path)
+
+    parser.add_argument(
+        "--relations",
+        type=Path,
+        required=True,
+    )
+
+    parser.add_argument(
+        "--molecule-relations",
+        type=Path,
+        required=True,
+    )
+
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("sql"),
+    )
+
+    args = parser.parse_args()
+
+    plan = json.loads(args.plan.read_text())
+
+    generate_sql(
+        plan,
+        args.relations,
+        args.molecule_relations,
+        args.output_dir,
+    )
+
+
+if __name__ == "__main__":
+    main()
