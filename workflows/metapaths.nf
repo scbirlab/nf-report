@@ -52,7 +52,7 @@ workflow MetaPaths {
     )
 
     interaction_input = params.inhibitors
-        ? interaction_ch.first()
+        ? interaction_ch
         : Channel.value( file(
             "${projectDir}/assets/placeholder",
             checkIfExists: true,
@@ -72,7 +72,7 @@ workflow MetaPaths {
 
     GenerateMetapathFeatures(
         orthology_ch,
-        GenerateMetapathSQL.out.sql.first(),
+        GenerateMetapathSQL.out.sql,
         targets,
         proteins,
         interaction_input,

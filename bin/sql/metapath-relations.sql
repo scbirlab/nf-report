@@ -31,7 +31,7 @@ FROM read_csv(
         'target_protein_uniprot_id': 'VARCHAR',
         'target_protein_search_id': 'VARCHAR',
         'target_protein_taxon_id': 'BIGINT',
-        'target_protein_is_homologue': 'BOOLEAN'
+        'target_protein_is_homologue': 'INTEGER'
     }
 );
 

@@ -126,7 +126,7 @@ process GenerateMetapathFeatures {
 
     SET VARIABLE essentiality_enabled = ${essentiality_enabled};
 
-    .read "${sql}"/run.sql
+    .read ${sql}/run.sql
 
     EOF
 

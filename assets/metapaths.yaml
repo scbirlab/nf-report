@@ -49,8 +49,9 @@ predicates:
   contains:
 
     component:
-      direct: target_protein_is_homologue IS FALSE
-      homologous: target_protein_is_homologue IS TRUE
+      direct: target_protein_is_homologue = 0
+      indirect: target_protein_is_homologue IN (1, 2)
+      unknown: target_protein_is_homologue IS NULL
 
   aligns:
 

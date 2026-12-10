@@ -344,15 +344,6 @@ def generate_sql(
             output / filename,
         )
 
-    for source in plan["sources"]:
-
-        sql = generate_source_sql(
-            plan,
-            source,
-        )
-
-        (output / f"{source}.sql").write_text(sql)
-
     statements = [
         ".read sql/setup.sql",
         ".read sql/relations.sql",
@@ -375,6 +366,10 @@ def generate_sql(
             statements.append(
                 ".read sql/molecule-relations.sql"
             )
+
+        (output / f"{source}.sql").write_text(
+            generate_source_sql(plan, source)
+        )
 
         statements.append(
             f".read sql/{source}.sql"
@@ -407,14 +402,16 @@ def generate_sql(
     (output / "sql-digest.txt").write_text(
         sql_digest.hexdigest() + "\n"
     )
-    return None
 
 
 def main():
 
     parser = argparse.ArgumentParser()
 
-    parser.add_argument("plan", type=Path)
+    parser.add_argument(
+        "plan",
+        type=Path,
+    )
 
     parser.add_argument(
         "--relations",
@@ -426,6 +423,23 @@ def main():
         "--molecule-relations",
         type=Path,
         required=True,
+    )
+
+    parser.add_argument(
+        "--setup",
+        type=Path,
+        required=True,
+    )
+
+    parser.add_argument(
+        "--partition",
+        type=Path,
+        required=True,
+    )
+
+    parser.add_argument(
+        "--interactions",
+        action="store_true",
     )
 
     parser.add_argument(

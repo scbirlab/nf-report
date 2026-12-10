@@ -437,7 +437,7 @@ def test_source_taxon_context(tmp_path):
             "target_protein_uniprot_id": "P1",
             "target_protein_search_id": "P1",
             "target_protein_taxon_id": 9606,
-            "target_protein_is_homologue": False,
+            "target_protein_is_homologue": 0,
         }
         for i, name in enumerate(
             ["A", "B", "C"],
