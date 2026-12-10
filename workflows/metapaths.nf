@@ -40,6 +40,15 @@ workflow MetaPaths {
             "${projectDir}/bin/sql/metapath-molecule-relations.sql",
             checkIfExists: true,
         ) ),
+        Channel.value( file(
+            "${projectDir}/bin/sql/metapath-setup.sql",
+            checkIfExists: true,
+        ) ),
+        Channel.value( file(
+            "${projectDir}/bin/sql/metapath-partition.sql",
+            checkIfExists: true,
+        ) ),
+        Channel.value( params.inhibitors ),
     )
 
     interaction_input = params.inhibitors
@@ -56,14 +65,14 @@ workflow MetaPaths {
             checkIfExists: true,
         )
         : file(
-            "${projectDir}/assets/placeholder",
+            "${projectDir}/assets/empty-essentiality.tsv",
             checkIfExists: true,
         )
     )
 
     GenerateMetapathFeatures(
         orthology_ch,
-        GenerateMetapathSQL.out.sql,
+        GenerateMetapathSQL.out.sql.first(),
         targets,
         proteins,
         interaction_input,

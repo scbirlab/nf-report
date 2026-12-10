@@ -324,20 +324,25 @@ def generate_sql(
     plan,
     relations,
     molecule_relations,
+    setup,
+    partition,
     output,
+    interactions_enabled=False,
 ):
 
     output.mkdir(parents=True, exist_ok=True)
 
-    shutil.copyfile(
-        relations,
-        output / "relations.sql",
-    )
+    for source, filename in [
+        (relations, "relations.sql"),
+        (molecule_relations, "molecule-relations.sql"),
+        (setup, "setup.sql"),
+        (partition, "partition.sql"),
+    ]:
 
-    shutil.copyfile(
-        molecule_relations,
-        output / "molecule-relations.sql",
-    )
+        shutil.copyfile(
+            source,
+            output / filename,
+        )
 
     for source in plan["sources"]:
 
@@ -348,7 +353,41 @@ def generate_sql(
 
         (output / f"{source}.sql").write_text(sql)
 
-    # Retain the plan digest alongside the executable SQL.
+    statements = [
+        ".read sql/setup.sql",
+        ".read sql/relations.sql",
+    ]
+
+    for source in (
+        "target_protein",
+        "target",
+        "molecule",
+    ):
+
+        if source not in plan["sources"]:
+            continue
+
+        if source == "molecule":
+
+            if not interactions_enabled:
+                continue
+
+            statements.append(
+                ".read sql/molecule-relations.sql"
+            )
+
+        statements.append(
+            f".read sql/{source}.sql"
+        )
+
+    statements.append(
+        ".read sql/partition.sql"
+    )
+
+    (output / "run.sql").write_text(
+        "\n".join(statements) + "\n"
+    )
+
     (output / "plan-digest.txt").write_text(
         plan.get("plan_digest", "") + "\n"
     )
@@ -403,7 +442,10 @@ def main():
         plan,
         args.relations,
         args.molecule_relations,
+        args.setup,
+        args.partition,
         args.output_dir,
+        interactions_enabled=args.interactions,
     )
 
 

@@ -66,7 +66,7 @@ log.info pipeline_title + """\
       min. pChEMBL         : ${params.min_pchembl}
       min. LOEUF           : ${params.min_loeuf}
       min. ID              : ${params.min_identity}
-      min. coverage        : ${params.min_coverage}
+      coverage fallback    : ${params.coverage_cutoff_fallback}
       DIAMOND e-value      : ${params.diamond_evalue}
       DIAMOND max. hits    : ${params.diamond_max_hits} (0 = uncapped)
       batch size           : ${params.batch_size}

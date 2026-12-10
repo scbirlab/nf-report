@@ -1,46 +1,38 @@
 -- One successful bacterial proteome search per task.
 -- Input table filenames are fixed by Nextflow staging.
 
-CREATE TEMP TABLE targets AS
+CREATE TEMP VIEW targets AS
 
-SELECT
-    target_chembl_id,
-    target_taxon_id::BIGINT AS target_taxon_id,
-    target_type,
-    target_is_mechanism::BOOLEAN AS target_is_mechanism
-
+SELECT *
 FROM read_csv(
     'targets.tsv.gz',
     delim = '\t',
     header = true,
-    all_varchar = true,
-    nullstr = ['', 'NA']
+    nullstr = ['', 'NA'],
+    types = {
+        'target_chembl_id': 'VARCHAR',
+        'target_taxon_id': 'BIGINT',
+        'target_is_mechanism': 'BOOLEAN'
+    }
 );
 
 
-CREATE TEMP TABLE components AS
+CREATE TEMP VIEW components AS
 
-SELECT
-    target_chembl_id,
-
-    target_protein_component_id::BIGINT
-        AS target_protein_component_id,
-
-    target_protein_uniprot_id,
-    target_protein_search_id,
-
-    target_protein_taxon_id::BIGINT
-        AS target_protein_taxon_id,
-
-    target_protein_is_homologue::BOOLEAN
-        AS target_protein_is_homologue
-
+SELECT *
 FROM read_csv(
     'components.tsv.gz',
     delim = '\t',
     header = true,
-    all_varchar = true,
-    nullstr = ['', 'NA']
+    nullstr = ['', 'NA'],
+    types = {
+        'target_chembl_id': 'VARCHAR',
+        'target_protein_component_id': 'BIGINT',
+        'target_protein_uniprot_id': 'VARCHAR',
+        'target_protein_search_id': 'VARCHAR',
+        'target_protein_taxon_id': 'BIGINT',
+        'target_protein_is_homologue': 'BOOLEAN'
+    }
 );
 
 
@@ -91,97 +83,47 @@ END;
 -- Materialise the narrow, typed alignment relation once.
 -- Do not materialise the expanded molecule-to-ortholog routes.
 
-CREATE TEMP TABLE alignments AS
+CREATE TEMP VIEW alignments AS
 
 SELECT
-    target_protein_uniprot_id,
-    target_protein_search_id,
-    ortholog_uniprot_id,
-
+    *,
     getvariable('taxon_id')::BIGINT
-        AS ortholog_taxon_id,
-
-    target_taxon_id::BIGINT
-        AS target_taxon_id,
-
-    target_protein_length::BIGINT
-        AS target_protein_length,
-
-    ortholog_length::BIGINT
-        AS ortholog_length,
-
-    orthology_identity::DOUBLE
-        AS orthology_identity,
-
-    orthology_bit_score::DOUBLE
-        AS orthology_bit_score,
-
-    orthology_raw_score::BIGINT
-        AS orthology_raw_score,
-
-    orthology_e_value::DOUBLE
-        AS orthology_e_value,
-
-    orthology_target_coverage::DOUBLE
-        AS orthology_target_coverage,
-
-    orthology_ortholog_coverage::DOUBLE
-        AS orthology_ortholog_coverage,
-
-    orthology_geometric_coverage::DOUBLE
-        AS orthology_geometric_coverage,
-
-    orthology_min_coverage::DOUBLE
-        AS orthology_min_coverage,
-
-    orthology_length_ratio::DOUBLE
-        AS orthology_length_ratio,
-
-    orthology_coverage_adjusted_identity::DOUBLE
-        AS orthology_coverage_adjusted_identity,
-
-    orthology_forward_rank::BIGINT
-        AS orthology_forward_rank,
-
-    orthology_reverse_rank::BIGINT
-        AS orthology_reverse_rank,
-
-    orthology_forward_relative_bit_score::DOUBLE
-        AS orthology_forward_relative_bit_score,
-
-    orthology_reverse_relative_bit_score::DOUBLE
-        AS orthology_reverse_relative_bit_score,
-
-    orthology_reverse_rank_uncertain::BOOLEAN
-        AS orthology_reverse_rank_uncertain,
-
-    orthology_forward_hit_limit_reached::BOOLEAN
-        AS orthology_forward_hit_limit_reached,
-
-    orthology_is_best_forward_hit::BOOLEAN
-        AS orthology_is_best_forward_hit,
-
-    orthology_is_pseudo_rbh::BOOLEAN
-        AS orthology_is_pseudo_rbh,
-
-    orthology_is_restricted_rbh::BOOLEAN
-        AS orthology_is_restricted_rbh,
-
-    orthology_pass_coverage::BOOLEAN
-        AS orthology_pass_coverage,
-
-    target_protein_afdb_cluster_id,
-    ortholog_afdb_cluster_id,
-
-    orthology_afdb_same_cluster::BOOLEAN
-        AS orthology_afdb_same_cluster
+        AS ortholog_taxon_id
 
 FROM read_csv(
     'orthology.tsv.gz',
     delim = '\t',
     header = true,
-    all_varchar = true,
-    nullstr = ['', 'NA']
+    nullstr = ['', 'NA'],
+    types = {
+        'target_protein_uniprot_id': 'VARCHAR',
+        'target_protein_search_id': 'VARCHAR',
+        'ortholog_uniprot_id': 'VARCHAR',
+        'target_taxon_id': 'BIGINT',
+
+        'orthology_identity': 'DOUBLE',
+        'orthology_bit_score': 'DOUBLE',
+        'orthology_raw_score': 'BIGINT',
+        'orthology_e_value': 'DOUBLE',
+
+        'orthology_target_coverage': 'DOUBLE',
+        'orthology_ortholog_coverage': 'DOUBLE',
+        'orthology_geometric_coverage': 'DOUBLE',
+        'orthology_min_coverage': 'DOUBLE',
+        'orthology_length_ratio': 'DOUBLE',
+        'orthology_coverage_adjusted_identity': 'DOUBLE',
+
+        'orthology_reverse_rank': 'BIGINT',
+        'orthology_reverse_relative_bit_score': 'DOUBLE',
+        'orthology_reverse_rank_uncertain': 'BOOLEAN',
+        'orthology_forward_hit_limit_reached': 'BOOLEAN',
+
+        'orthology_is_best_forward_hit': 'BOOLEAN',
+        'orthology_is_pseudo_rbh': 'BOOLEAN',
+        'orthology_is_restricted_rbh': 'BOOLEAN',
+        'orthology_pass_coverage': 'BOOLEAN',
+        'orthology_afdb_same_cluster': 'BOOLEAN'
+    }
 );
 
 
@@ -307,13 +249,15 @@ CREATE TEMP VIEW target_routes AS
 SELECT
     o.*,
 
-    t.target_chembl_id,
-    t.target_type,
-    t.target_is_mechanism,
+    t.* EXCLUDE (
+        target_taxon_id
+    ),
 
-    c.target_protein_component_id,
-    c.target_protein_taxon_id,
-    c.target_protein_is_homologue
+    c.* EXCLUDE (
+        target_chembl_id,
+        target_protein_uniprot_id,
+        target_protein_search_id
+    )
 
 FROM targets AS t
 
