@@ -209,7 +209,7 @@ workflow {
    )
 
    orthologs = OrthologInfo(
-      orthology_ch,
+      orthology_ch.hits,
       ortholog_seq_ch,
    )
    if ( params.plots ) {
