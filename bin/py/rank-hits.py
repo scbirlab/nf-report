@@ -65,7 +65,13 @@ def _reverse_rank_uncertain(ranked: pd.DataFrame, score: str):
 
 
 def annotate_pseudo_rbh(ranked: pd.DataFrame) -> pd.Series:
-    """Historical sequential bit-score winners within each source taxon."""
+    """Sequential score winners within each source taxon."""
+    score = (
+        "orthology_raw_score"
+        if "orthology_raw_score" in ranked.columns
+        else "orthology_bit_score"
+    )
+
     groups = ["target_taxon_id"]
 
     if "ortholog_taxon_id" in ranked:
@@ -81,13 +87,13 @@ def annotate_pseudo_rbh(ranked: pd.DataFrame) -> pd.Series:
     result.loc[known] = False
     candidates = ranked.loc[
         known 
-        & ranked["orthology_raw_score"].notna()
+        & ranked[score].notna()
     ]
     winners = (
         candidates
         .sort_values(
             [
-                "orthology_raw_score",
+                score,
                 "target_protein_uniprot_id",
                 "ortholog_uniprot_id",
             ],

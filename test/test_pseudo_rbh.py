@@ -58,6 +58,21 @@ def test_pseudo_rbh_differs_from_restricted_rbh():
     assert restricted == {("B", "Y")}
 
 
+def test_pseudo_rbh_prefers_raw_score():
+
+    hits = pd.DataFrame({
+        "target_protein_uniprot_id": ["A", "A"],
+        "ortholog_uniprot_id": ["X", "Y"],
+        "orthology_bit_score": [100., 100.],
+        "orthology_raw_score": [201, 200],
+        "target_taxon_id": [9606, 9606],
+    })
+
+    assert mod.annotate_pseudo_rbh(hits).tolist() == [
+        True, False,
+    ]
+
+
 def test_pseudo_rbh_ties_are_deterministic():
 
     hits = pd.DataFrame({
