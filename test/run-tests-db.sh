@@ -37,6 +37,7 @@ nextflow run ../.. \
     -with-dag "$script_dir"/sheet/dag.html \
     --plots \
     --inhibitors \
+    --metapaths \
     --fetch_tox \
     --afdb_clusters "$script_dir"/db/afdb_cluster/v3/1-AFDBClusters-entryId_repId_taxId.tsv.gz \
     --chembl_db "$script_dir"/db/chembl_36_sqlite/chembl_36.db

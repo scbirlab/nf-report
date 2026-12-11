@@ -12,9 +12,11 @@ dependencies:
     - bioconda::diamond
     - bioconda::taxonkit
     - pip:
+        - "bioino>=0.0.3"
         - "carabiner-tools[pd,mpl]>=0.0.6"
         - "numpy"
         - "polars[numpy,pandas,pyarrow]"
+        - "pyyaml>=6"
         - "scikit-learn>=1.5"
         - "schemist>=0.1.9"
         - "seaborn"

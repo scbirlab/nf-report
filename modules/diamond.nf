@@ -1,7 +1,5 @@
 process BuildDiamondDB {
 
-    // a failed database build would silently drop a species from the comparison, so stop instead
-    errorStrategy 'terminate'
     stageInMode 'link'
     time '1h'
 

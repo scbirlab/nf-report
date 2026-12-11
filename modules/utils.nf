@@ -208,13 +208,32 @@ process merge_tox_gnomad {
             validate="m:m",
         )
         .unique()
-        .pipe(
-            merge,
-            pl.scan_csv("${gnomad}", separator="\\t"),
-            on=["target_protein_uniprot_id"],
-            how="${how}",
-            validate="m:1",
+        .with_columns(
+            pl.when(
+                pl.col("target_protein_taxon_matches") == True
+            )
+            .then(
+                pl.col("target_protein_current_uniprot_id")
+            )
+            .otherwise(None)
+            .alias("_gnomad_uniprot_id")
         )
+        .join(
+            pl.scan_csv(
+                "${gnomad}",
+                separator="\\t",
+            )
+            .rename({
+                "target_protein_uniprot_id":
+                    "_gnomad_uniprot_id",
+            }),
+            on="_gnomad_uniprot_id",
+            how="full" if "${how}" == "outer" else "${how}",
+            validate="m:1",
+            coalesce=True,
+            nulls_equal=False,
+        )
+        .drop("_gnomad_uniprot_id")
         .unique()
         .sink_csv(
             "target-tox-gnomad.tsv.gz",

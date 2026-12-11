@@ -1,12 +1,6 @@
 process FetchChemblTargets {
 
     tag "v${chembl_version}"
-
-    publishDir( 
-        "${params.outputs}/tables", 
-        mode: 'copy',
-        saveAs: { "${chembl_version}.${it}" },
-    )
     
     input:
     val chembl_version
@@ -89,12 +83,6 @@ process FetchChemblTargets {
 process FetchChemblProteins {
 
     tag "v${chembl_version}"
-
-    publishDir( 
-        "${params.outputs}/tables", 
-        mode: 'copy',
-        saveAs: { "${chembl_version}.${it}" },
-    )
     
     input:
     val chembl_version
