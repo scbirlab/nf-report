@@ -60,3 +60,80 @@ FROM interactions AS i
 
 JOIN target_routes AS t
     USING (target_chembl_id);
+
+
+CREATE TEMP VIEW molecules AS
+
+SELECT *
+FROM read_csv(
+    'molecules.tsv.gz',
+    delim = '\t',
+    header = true,
+    all_varchar = true,
+    nullstr = ['', 'NA']
+);
+
+
+CREATE TEMP VIEW molecule_hierarchy AS
+
+SELECT DISTINCT
+    molecule_chembl_id,
+
+    COALESCE(
+        molecule_parent_chembl_id,
+        molecule_chembl_id
+    ) AS molecule_parent_chembl_id
+
+FROM molecules;
+
+
+-- Ensure every reported molecule maps to exactly one parent.
+
+SELECT CASE
+
+    WHEN EXISTS (
+
+        SELECT 1
+        FROM molecule_hierarchy
+        GROUP BY molecule_chembl_id
+
+        HAVING
+            COUNT(*) > 1
+            OR molecule_chembl_id IS NULL
+
+    ) THEN error('Non-unique molecule hierarchy identifiers')
+
+    ELSE TRUE
+
+END;
+
+
+-- Ensure no pharmacological interactions are lost
+-- through missing molecule hierarchy records.
+SELECT CASE
+
+    WHEN EXISTS (
+
+        SELECT 1
+        FROM interactions
+
+        ANTI JOIN molecule_hierarchy
+            USING (molecule_chembl_id)
+
+    ) THEN error('Interaction molecules missing from molecule hierarchy')
+
+    ELSE TRUE
+
+END;
+
+
+CREATE TEMP VIEW molecule_parent_routes AS
+
+SELECT
+    m.*,
+    h.molecule_parent_chembl_id
+
+FROM molecule_routes AS m
+
+JOIN molecule_hierarchy AS h
+    USING (molecule_chembl_id);

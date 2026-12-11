@@ -12,6 +12,7 @@ workflow MetaPaths {
     orthology_ch
     search_manifest
     interaction_ch
+    molecule_ch
     targets
     proteins
     metapath_spec
@@ -27,7 +28,7 @@ workflow MetaPaths {
     )
 
     GenerateMetapathSQL(
-        CompileMetapaths.out.plan.first(),
+        CompileMetapaths.out.plan,
         Channel.value( file(
             "${projectDir}/bin/py/generate-metapath-sql.py",
             checkIfExists: true,
@@ -51,13 +52,6 @@ workflow MetaPaths {
         Channel.value( params.inhibitors ),
     )
 
-    interaction_input = params.inhibitors
-        ? interaction_ch
-        : Channel.value( file(
-            "${projectDir}/assets/placeholder",
-            checkIfExists: true,
-        ) )
-
     essentiality_input = Channel.value(
         params.essentiality
         ? file(
@@ -75,7 +69,8 @@ workflow MetaPaths {
         GenerateMetapathSQL.out.sql,
         targets,
         proteins,
-        interaction_input,
+        interaction_ch,
+        molecule_ch,
         essentiality_input,
         search_manifest,
         Channel.value( params.inhibitors ),
@@ -86,7 +81,7 @@ workflow MetaPaths {
     GenerateSourceAttributes(
         targets,
         proteins,
-        interaction_input,
+        interaction_ch,
         Channel.value( file(
             "${projectDir}/bin/py/generate-source-attributes.py",
             checkIfExists: true,

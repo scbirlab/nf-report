@@ -242,7 +242,16 @@ workflow {
          orthology_ch.target_protein_search_manifest,
          params.inhibitors
             ? interaction_ch
-            : Channel.empty(),
+            : Channel.value( file(
+            "${projectDir}/assets/placeholder",
+            checkIfExists: true,
+         ) ),
+         params.inhibitors
+            ? compound_ch.molecules
+            : Channel.value( file(
+            "${projectDir}/assets/placeholder",
+            checkIfExists: true,
+         ) ),
          targets.targets,
          targets.proteins,
          Channel.value( file(

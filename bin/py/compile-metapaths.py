@@ -22,6 +22,8 @@ REDUCERS = {
 
 # The current biological execution backend.
 PATH = [
+    "molecule_parent",
+    "has_form",
     "molecule",
     "interacts",
     "target",
@@ -34,6 +36,7 @@ PATH = [
 ]
 
 SOURCES = {
+    "molecule_parent",
     "molecule",
     "target",
     "target_protein",

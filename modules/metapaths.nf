@@ -93,6 +93,7 @@ process GenerateMetapathFeatures {
     path targets, stageAs: 'targets.tsv.gz'
     path components, stageAs: 'components.tsv.gz'
     path interactions, stageAs: 'interactions.tsv.gz'
+    path molecules, stageAs: 'molecules.tsv.gz'
     path essentiality, stageAs: 'annotation/*'
     path search_manifest,
         stageAs: 'target-protein-search-manifest.tsv.gz'
@@ -126,7 +127,7 @@ process GenerateMetapathFeatures {
 
     SET VARIABLE essentiality_enabled = ${essentiality_enabled};
 
-    .read ${sql}/run.sql
+    .read '${sql}/run.sql'
 
     EOF
 

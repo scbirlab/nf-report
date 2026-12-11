@@ -3,6 +3,8 @@ version: 1
 metapath:
 
   path:
+    - molecule_parent
+    - has_form
     - molecule
     - interacts
     - target
@@ -15,10 +17,10 @@ metapath:
 
   sources:
     - target_protein
-  sinks:
-    - ortholog
+  sinks: []
 
   keys:
+    molecule_parent: [molecule_parent_chembl_id]
     molecule: [molecule_chembl_id]
     target: [target_chembl_id]
     target_protein: [target_protein_uniprot_id]

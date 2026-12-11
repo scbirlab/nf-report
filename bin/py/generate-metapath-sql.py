@@ -25,6 +25,11 @@ ROUTE_TIE_COLUMNS = {
     ],
 }
 
+ROUTE_TIE_COLUMNS["molecule_parent"] = [
+    "molecule_chembl_id",
+    *ROUTE_TIE_COLUMNS["molecule"],
+]
+
 
 def identifier(value):
     return '"' + value.replace('"', '""') + '"'
@@ -348,29 +353,31 @@ def generate_sql(
         ".read sql/setup.sql",
         ".read sql/relations.sql",
     ]
+    molecular_sources = {
+        "molecule",
+        "molecule_parent",
+    }
+    if (
+        interactions_enabled
+        and molecular_sources.intersection(plan["sources"])
+    ):
+        statements.append(
+            ".read sql/molecule-relations.sql"
+        )
 
     for source in (
         "target_protein",
         "target",
         "molecule",
+        "molecule_parent",
     ):
-
         if source not in plan["sources"]:
             continue
-
-        if source == "molecule":
-
-            if not interactions_enabled:
-                continue
-
-            statements.append(
-                ".read sql/molecule-relations.sql"
-            )
-
+        if source in molecular_sources and not interactions_enabled:
+            continue
         (output / f"{source}.sql").write_text(
             generate_source_sql(plan, source)
         )
-
         statements.append(
             f".read sql/{source}.sql"
         )
@@ -378,23 +385,18 @@ def generate_sql(
     statements.append(
         ".read sql/partition.sql"
     )
-
     (output / "run.sql").write_text(
         "\n".join(statements) + "\n"
     )
-
     (output / "plan-digest.txt").write_text(
         plan.get("plan_digest", "") + "\n"
     )
-
     sql_digest = hashlib.sha256()
 
     for path in sorted(output.glob("*.sql")):
-
         sql_digest.update(
             path.name.encode() + b"\0"
         )
-
         sql_digest.update(
             path.read_bytes() + b"\0"
         )
