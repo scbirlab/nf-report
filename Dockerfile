@@ -19,11 +19,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     g++ \
     perl liburi-perl \
+    procps \
     wget \
     && update-ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 USER 1000
 RUN fc-cache -fv
+RUN ps --version
 
 COPY environment.yml /tmp/environment.yml
 RUN micromamba create -n env -f /tmp/environment.yml && \
