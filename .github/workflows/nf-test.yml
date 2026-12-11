@@ -40,10 +40,19 @@ jobs:
         with:
           version: 25
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
       - name: Build image from current checkout
-        run: |
-          docker build --progress plain --tag "$NF_REPORT_CI_IMAGE" .
-          docker image inspect "$NF_REPORT_CI_IMAGE"
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          push: false
+          load: true
+          tags: ${{ env.NF_REPORT_CI_IMAGE }}
+          cache-from: type=gha,scope=nf-report
+          cache-to: type=gha,scope=nf-report,mode=max,ignore-error=true
 
       - name: Test Nextflow pipeline
         run: |
