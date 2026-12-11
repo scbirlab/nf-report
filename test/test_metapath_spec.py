@@ -221,3 +221,42 @@ def test_invalid_reducer(specification):
     with pytest.raises(ValueError):
 
         compiler.compile_spec(specification)
+
+
+@pytest.mark.parametrize(
+    "spec_path",
+    sorted((ROOT / "assets").glob("metapaths*.yaml")),
+    ids=lambda path: path.stem,
+)
+def test_distributed_specifications(spec_path):
+
+    spec = yaml.safe_load(spec_path.read_text())
+
+    plan = compiler.compile_spec(spec)
+
+    assert plan == compiler.compile_spec(spec)
+
+    assert "molecule_parent" in plan["sources"]
+    assert "ortholog_taxon" in plan["sinks"]
+
+    assert plan["outputs"]
+
+    tables = [output["table"] for output in plan["outputs"]]
+    assert len(tables) == len(set(tables))
+
+    for output in plan["outputs"]:
+
+        names = [
+            feature["name"]
+            for feature in output["features"]
+        ]
+
+        assert names
+        assert len(names) == len(set(names))
+
+        expected_keys = list(dict.fromkeys(
+            plan["keys"][output["source"]]
+            + plan["keys"][output["sink"]]
+        ))
+
+        assert output["key"] == expected_keys
