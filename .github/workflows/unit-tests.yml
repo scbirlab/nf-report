@@ -25,7 +25,10 @@ jobs:
             scipy \
             "carabiner-tools[pd,mpl]>=0.0.6" \
             "polars[numpy,pandas,pyarrow]" \
+            pyyaml \
+            duckdb-cli \
             pytest
+          duckdb --version
 
       - uses: nf-core/setup-nextflow@v1
         with:

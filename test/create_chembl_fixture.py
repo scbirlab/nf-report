@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Build a minimal synthetic ChEMBL SQLite DB for the SQL integration tests.
 
-Only the accessions/taxon used for live UniProt lookup are real. Target IDs,
-compound IDs, assays, mechanisms and annotations are invented test records.
-This is not a ChEMBL release and must not be used for biological inference.
+Only the accessions/taxon and optional sequences used for live UniProt lookup
+are real. Target IDs, compound IDs, assays, mechanisms and annotations are
+invented test records. This is not a ChEMBL release and must not be used for
+biological inference.
 """
 import argparse
+import re
 import sqlite3
+import subprocess
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -91,8 +94,8 @@ INSERT INTO target_dictionary VALUES
     (2, 83332, 'Mycobacterium tuberculosis H37Rv', 0, 'CHEMBL900000002', 'Fixture single B', 'SINGLE PROTEIN'),
     (3, 83332, 'Mycobacterium tuberculosis H37Rv', 0, 'CHEMBL900000003', 'Fixture complex AB', 'PROTEIN COMPLEX'),
     (4, 9606, 'Homo sapiens', 0, 'CHEMBL900000004', 'Fixture cell line', 'CELL-LINE');
--- Real reviewed H37Rv accessions for the existing live UniProt/DIAMOND test.
--- Do not attach synthetic sequences to real accessions: the pipeline fetches them from UniProt.
+-- Real reviewed H37Rv accessions for the live UniProt/DIAMOND test.
+-- The live smoke test fills the sequence fields from UniProt at fixture creation.
 INSERT INTO component_sequences VALUES
     (1, 'P9WQK7', 83332, 'Mycobacterium tuberculosis H37Rv', NULL),
     (2, 'P9WGG3', 83332, 'Mycobacterium tuberculosis H37Rv', NULL);
@@ -134,7 +137,22 @@ INSERT INTO target_relations VALUES (3, 1, 'SUPERSET OF'), (3, 2, 'SUPERSET OF')
 """
 
 
-def create_fixture(destination: Path) -> None:
+def fetch_sequence(accession: str) -> str:
+    fasta = subprocess.check_output([
+        "curl", "--fail", "--silent", "--show-error", "--location",
+        "--retry", "5", "--retry-all-errors", "--connect-timeout", "20",
+        "--max-time", "120",
+        f"https://rest.uniprot.org/uniprotkb/{accession}.fasta",
+    ], text=True)
+    lines = fasta.splitlines()
+    sequence = "".join(lines[1:]).upper()
+    if (not lines or not lines[0].startswith((f">sp|{accession}|", f">tr|{accession}|"))
+            or not re.fullmatch(r"[ACDEFGHIKLMNPQRSTVWYBXZJUO]+", sequence)):
+        raise ValueError(f"Invalid UniProt FASTA for {accession}")
+    return sequence
+
+
+def create_fixture(destination: Path, fetch_sequences: bool = False) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     # Build atomically so a failed generation cannot leave a partial database.
     with TemporaryDirectory(dir=destination.parent) as tmp:
@@ -143,6 +161,17 @@ def create_fixture(destination: Path) -> None:
             conn.execute('PRAGMA foreign_keys = ON')
             conn.executescript(SCHEMA)
             conn.executescript(DATA)
+            if fetch_sequences:
+                accessions = conn.execute(
+                    "SELECT DISTINCT accession FROM component_sequences"
+                ).fetchall()
+                conn.executemany(
+                    "UPDATE component_sequences SET sequence = ? WHERE accession = ?",
+                    [(fetch_sequence(a), a) for (a,) in accessions],
+                )
+                assert not conn.execute(
+                    "SELECT 1 FROM component_sequences WHERE sequence IS NULL OR sequence = ''"
+                ).fetchall()
             assert conn.execute('PRAGMA integrity_check').fetchone() == ('ok',)
             assert not conn.execute('PRAGMA foreign_key_check').fetchall()
         db.replace(destination)
@@ -171,6 +200,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
     parser.add_argument('--check-against', type=Path, help='check fixture columns against a real release')
+    parser.add_argument('--fetch-sequences', action='store_true',
+                        help='populate real UniProt sequences for the live orthology smoke test')
     args = parser.parse_args()
     if args.check_against and (
         args.destination.resolve() == args.check_against.resolve()
@@ -178,6 +209,6 @@ if __name__ == '__main__':
             and args.destination.samefile(args.check_against))
     ):
         parser.error('fixture destination must not be the real database')
-    create_fixture(args.destination)
+    create_fixture(args.destination, fetch_sequences=args.fetch_sequences)
     if args.check_against:
         check_schema(args.destination, args.check_against)

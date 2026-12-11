@@ -20,7 +20,7 @@ fi
 # Generate a tiny synthetic ChEMBL database
 mkdir -p "$script_dir/work/fixtures"
 chembl_db="$script_dir/work/fixtures/chembl-fixture.db"
-python3 "$script_dir/create_chembl_fixture.py" "$chembl_db"
+python3 "$script_dir/create_chembl_fixture.py" "$chembl_db" --fetch-sequences
 
 # Exercise the ChEMBL SQL modules directly, including compound and toxicity paths.
 rm -f "$script_dir/work/chembl-smoke-outputs/checks/fixture-ok.txt"

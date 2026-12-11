@@ -26,6 +26,7 @@ def specification():
     )
 
     spec["metapath"]["sources"] = [
+        "molecule",
         "target",
         "target_protein",
     ]
@@ -55,6 +56,8 @@ def test_source_sink_expansion(specification):
     }
 
     assert tables == {
+        "molecule_parent_to_ortholog",
+        "molecule_parent_to_ortholog_taxon",
         "molecule_to_ortholog",
         "molecule_to_ortholog_taxon",
         "target_to_ortholog",
@@ -71,11 +74,14 @@ def test_implicit_sources_and_sinks(specification):
 
     plan = compiler.compile_spec(specification)
 
-    assert plan["sources"] == ["molecule"]
+    assert plan["sources"] == ["molecule_parent"]
 
     assert plan["sinks"] == ["ortholog_taxon"]
 
     assert len(plan["outputs"]) == 1
+    assert plan["outputs"][0]["key"] == [
+        "molecule_parent_chembl_id", "ortholog_taxon_id",
+    ]
 
 
 def test_truncation(specification):
@@ -91,7 +97,7 @@ def test_truncation(specification):
             for feature in output["features"]
         ]
 
-        if source != "molecule":
+        if source not in {"molecule", "molecule_parent"}:
 
             assert all(
                 "interaction_" not in name

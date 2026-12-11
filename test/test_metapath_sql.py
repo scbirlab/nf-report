@@ -1,5 +1,6 @@
 import csv
 import importlib.util
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -36,6 +37,8 @@ generator = load_module(
 
 
 DUCKDB = shutil.which("duckdb")
+if DUCKDB is None and os.environ.get("REQUIRE_INTEGRATION_TESTS") == "1":
+    raise RuntimeError("DuckDB CLI is required for integration tests")
 
 
 pytestmark = pytest.mark.skipif(
@@ -67,7 +70,7 @@ def plan():
         (ROOT / "assets" / "metapaths.yaml").read_text()
     )
 
-    spec["metapath"]["sources"] = []
+    spec["metapath"]["sources"] = ["molecule"]
 
     spec["metapath"]["sinks"] = [
         "ortholog",
@@ -391,6 +394,37 @@ def test_empty_route_table(tmp_path, plan):
     )
 
     assert int(rows[0]["n_rows"]) == 0
+
+
+def test_parent_route_reduction(tmp_path, plan):
+    (tmp_path / "features").mkdir()
+    execute_sql(
+        ROUTES
+        + """
+        UPDATE molecule_routes SET molecule_chembl_id = 'M2'
+        WHERE target_chembl_id = 'T2';
+        CREATE TEMP VIEW molecule_parent_routes AS
+        SELECT *, 'PARENT' AS molecule_parent_chembl_id
+        FROM molecule_routes;
+        """
+        + generator.generate_source_sql(plan, "molecule_parent")
+        + """
+        COPY (SELECT * FROM read_parquet(
+            'features/molecule_parent_to_ortholog_taxon.parquet'
+        )) TO 'parent.tsv' (HEADER, DELIMITER '\t');
+        """,
+        tmp_path,
+    )
+    rows = read_tsv(tmp_path / "parent.tsv")
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["molecule_parent_chembl_id"] == "PARENT"
+    assert int(row["n_orthologs__all"]) == 2
+    assert int(row["n_orthologs__interaction_inhibitory"]) == 1
+    assert float(row["max_identity__all"]) == pytest.approx(0.8)
+    assert float(row["max_identity__interaction_inhibitory"]) == pytest.approx(0.4)
+    assert float(row["mean_identity__all"]) == pytest.approx(0.7)
+    assert row["pchembl_at_max_identity__all"] == ""
 
 
 import gzip
