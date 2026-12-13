@@ -60,7 +60,7 @@ workflow MetaPaths {
             checkIfExists: true,
         )
         : file(
-            "${projectDir}/assets/empty-essentiality.tsv",
+            "${projectDir}/assets/empty-essentiality.parquet",
             checkIfExists: true,
         )
     )

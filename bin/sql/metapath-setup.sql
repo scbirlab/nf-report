@@ -24,17 +24,13 @@ SELECT
     ortholog_uniprot_id,
     ortholog_is_essential::BOOLEAN
 
-FROM read_csv(
-    'annotation/*',
-    delim = '\t',
-    header = true,
-    all_varchar = true,
-    nullstr = ['', 'NA']
+FROM read_parquet(
+    'annotation/**/*.parquet',
+    hive_partitioning = true
 )
 
 WHERE
-    ortholog_taxon_id::BIGINT
-        = getvariable('taxon_id');
+    ortholog_taxon_id::BIGINT = getvariable('taxon_id');
 
 
 SET VARIABLE plan_digest = (

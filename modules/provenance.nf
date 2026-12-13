@@ -10,7 +10,7 @@ process DescribeProvenance {
     input:
     tuple val( taxon_ids ), 
         path( tables, stageAs: 'ranked-????/*' )
-    path target_taxonomy, stageAs: 'target_taxonomy.tsv.gz'
+    path target_taxonomy, stageAs: 'target_taxonomy'
     path ortholog_taxonomy, stageAs: 'ortholog_taxonomy.tsv'
     path proteins, stageAs: 'components'
     path driver
@@ -100,7 +100,7 @@ process DescribeProvenance {
 
     CREATE TEMP TABLE target_tax AS
         SELECT
-            target_taxon_id,
+            target_taxon_id::VARCHAR AS target_taxon_id,
             min(domain) AS domain,
             min(species) AS species,
             CASE
@@ -115,11 +115,9 @@ process DescribeProvenance {
                 ELSE COALESCE(min(target_taxon_l2), 'Unknown')
             END AS target_taxon_l2
 
-        FROM read_csv(
-            '${target_taxonomy}',
-            header = true,
-            all_varchar = true,
-            delim = '\t'
+        FROM read_parquet(
+            '${target_taxonomy}/**/*.parquet',
+            hive_partitioning = true
         )
         GROUP BY target_taxon_id;
 
