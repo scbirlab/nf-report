@@ -91,7 +91,13 @@ workflow TargetInfo {
          key: ["target_protein_uniprot_id"],
          validate: "m:1",
          dir: "tables",
-         filename: "chembl_proteins.tsv.gz",
+         filename: "target_proteins",
+         partition: ["target_bucket"],
+         sort: [
+            "target_chembl_id", 
+            "target_protein_uniprot_id", 
+            "target_protein_component_id",
+        ],
       ] )
    )
 
