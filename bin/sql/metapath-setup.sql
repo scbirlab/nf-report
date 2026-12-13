@@ -21,7 +21,7 @@ INSERT INTO essentiality
 
 SELECT
     COLUMNS('^(ortholog_)?taxon_id$')::BIGINT
-        AS ortholog_taxon_id,,
+        AS ortholog_taxon_id,
     COLUMNS('^(ortholog_)?uniprot_id$')::VARCHAR
         AS ortholog_uniprot_id,
     COLUMNS('^(ortholog_)?is_essential$')::BOOLEAN
