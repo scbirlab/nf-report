@@ -33,17 +33,13 @@ def write_target_tables(path, mapping):
         ]
     )
 
-    targets.to_csv(
-        path / "targets.tsv.gz",
-        sep="\t",
-        index=False,
-    )
-
-    proteins.to_csv(
-        path / "proteins.tsv.gz",
-        sep="\t",
-        index=False,
-    )
+    for name, table in [("targets", targets), ("proteins", proteins)]:
+        for bucket, group in table.groupby(
+            table["target_chembl_id"].str[6:].astype(int) % 2
+        ):
+            directory = path / name / f"target_bucket={bucket}"
+            directory.mkdir(parents=True)
+            group.to_parquet(directory / "data.parquet", index=False)
 
 
 @pytest.fixture
@@ -256,27 +252,10 @@ def test_command_line_entry_point_writes_ranked_table(
     # the way Nextflow calls it: rank-hits.py <hits> <targets> <max_hits>, output in the working directory
     hits = make_hits([("A", "X", 100), ("A", "Y", 80), ("B", "X", 110)])
     hits_path = tmp_path / "hits.tsv.gz"
-    targets_path = tmp_path / "targets.tsv.gz"
-    proteins_path = tmp_path / "proteins.tsv.gz"
+    targets_path = tmp_path / "targets"
+    proteins_path = tmp_path / "proteins"
     hits.to_csv(hits_path, sep="\t", index=False)
-    # the real ChEMBL target table has many other columns, and repeated accessions
-    pd.DataFrame({
-        "target_chembl_id": ["CHEMBL1", "CHEMBL2", "CHEMBL3"],
-        "target_taxon_id": [1, 1, 1],
-    }).to_csv(
-        tmp_path / "targets.tsv.gz",
-        sep="\t",
-        index=False,
-    )
-
-    pd.DataFrame({
-        "target_chembl_id": ["CHEMBL1", "CHEMBL2", "CHEMBL3"],
-        "target_protein_uniprot_id": ["A", "A", "B"],
-    }).to_csv(
-        tmp_path / "proteins.tsv.gz",
-        sep="\t",
-        index=False,
-    )
+    write_target_tables(tmp_path, [("A", 1), ("A", 1), ("B", 1)])
     run = subprocess.run(
         [
             sys.executable,
@@ -291,10 +270,7 @@ def test_command_line_entry_point_writes_ranked_table(
         text=True,
     )
     assert run.returncode == 0, run.stderr
-    ranked = pd.read_csv(
-        tmp_path / "orthology.tsv.gz",
-        sep="\t",
-    )
+    ranked = pd.read_parquet(tmp_path / "ranked.parquet")
     assert list(ranked.columns) == (
         list(hits.columns)
         + rank_columns
@@ -303,6 +279,9 @@ def test_command_line_entry_point_writes_ranked_table(
     )
 
     assert ranked[rank_hits_module.AFDB_COLUMNS].isna().all().all()
+    assert pd.api.types.is_integer_dtype(ranked["target_taxon_id"])
+    assert pd.api.types.is_bool_dtype(ranked["orthology_is_restricted_rbh"])
+    assert pd.api.types.is_bool_dtype(ranked["orthology_afdb_same_cluster"])
     assert rbh_pairs(ranked) == {("B", "X")}
     assert "ranked.shape" in run.stderr
 
@@ -312,15 +291,12 @@ def test_command_line_untaxed_target_leaves_empty_taxon_and_rbh(tmp_path):
     hits.to_csv(tmp_path / "hits.tsv.gz", sep="\t", index=False)
     write_target_tables(tmp_path, [("A", 1)])
     run = subprocess.run(
-        [sys.executable, str(BIN_PY / "rank-hits.py"), "hits.tsv.gz", "targets.tsv.gz", "proteins.tsv.gz", "0"],
+        [sys.executable, str(BIN_PY / "rank-hits.py"), "hits.tsv.gz", "targets", "proteins", "0"],
         cwd=tmp_path, capture_output=True, text=True,
     )
     assert run.returncode == 0, run.stderr
     assert "no taxon" in run.stderr
-    ranked = pd.read_csv(
-        tmp_path / "orthology.tsv.gz",
-        sep="\t",
-    )
+    ranked = pd.read_parquet(tmp_path / "ranked.parquet")
     untaxed = ranked[ranked["target_protein_uniprot_id"] == "F"].iloc[0]
     assert pd.isna(untaxed["target_taxon_id"]) and pd.isna(untaxed["orthology_is_restricted_rbh"])
 
@@ -330,14 +306,11 @@ def test_max_hits_argument_reaches_the_limit_flags(tmp_path):
     hits.to_csv(tmp_path / "hits.tsv.gz", sep="\t", index=False)
     write_target_tables(tmp_path, [("A", 1)])
     run = subprocess.run(
-        [sys.executable, str(BIN_PY / "rank-hits.py"), "hits.tsv.gz", "targets.tsv.gz", "proteins.tsv.gz", "2"],
+        [sys.executable, str(BIN_PY / "rank-hits.py"), "hits.tsv.gz", "targets", "proteins", "2"],
         cwd=tmp_path, capture_output=True, text=True,
     )
     assert run.returncode == 0, run.stderr
-    ranked = pd.read_csv(
-        tmp_path / "orthology.tsv.gz",
-        sep="\t",
-    )
+    ranked = pd.read_parquet(tmp_path / "ranked.parquet")
     assert ranked.set_index("target_protein_uniprot_id").loc["B", "orthology_forward_hit_limit_reached"].all()
     assert not ranked.set_index("target_protein_uniprot_id").loc["A", "orthology_forward_hit_limit_reached"]
 
