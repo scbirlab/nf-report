@@ -18,7 +18,10 @@ process BatchProteinAccessions {
     import polars as pl
 
     accessions = (
-        pl.scan_csv("${proteins}", separator="\\t")
+        pl.scan_parquet(
+            "${proteins}/**/*.parquet", 
+            hive_partitioning=True,
+        )
         .select("target_protein_uniprot_id")
         .drop_nulls()
         .unique()
@@ -64,7 +67,6 @@ process ResolveProteinAccessions {
 process ProteinAccessionTable {
 
     tag "v${chembl_version}"
-    stageInMode 'link'
     label 'some_mem'
 
     publishDir(
@@ -78,7 +80,7 @@ process ProteinAccessionTable {
     path script
 
     output:
-    tuple val( chembl_version ), path('protein-accessions.tsv.gz'), emit: proteins
+    tuple val( chembl_version ), path('protein-accessions.parquet'), emit: proteins
     tuple val( chembl_version ), path( 'accession-resolution-summary.tsv' ), emit: summary
 
     script:
@@ -95,7 +97,6 @@ process ProteinAccessionTable {
 process BuildTargetProteinFASTA {
 
     label 'some_mem'
-    stageInMode 'link'
 
     publishDir(
         "${params.outputs}/targets/sequences",
@@ -130,10 +131,11 @@ process BuildTargetProteinFASTA {
         --name name \
         --sequence sequence \
         < fasta-input.tsv \
-        | gzip --best \
+    | gzip --best \
         > chembl-target-proteins.fasta.gz
 
     gzip --best target-protein-search-manifest.tsv
+    rm fasta-input.tsv
 
     """
 }

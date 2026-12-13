@@ -1,13 +1,16 @@
 process FetchChemblTargets {
 
+    publishDir "${params.outputs}/tables", mode: 'copy'
+
     tag "v${chembl_version}"
     
     input:
     val chembl_version
     path chembl_db
+    val target_buckets
 
     output:
-    tuple val( chembl_version ), path( "chembl_targets.tsv.gz" )
+    tuple val( chembl_version ), path( "targets" )
 
     script:
     """
@@ -41,19 +44,21 @@ process FetchChemblTargets {
 
     COPY (
         SELECT
-            td.tax_id             AS target_taxon_id,
-            td.organism           AS target_organism_name,
-            td.species_group_flag AS target_is_species_group,
-            td.chembl_id          AS target_chembl_id,
-            td.pref_name          AS target_name,
-            td.target_type        AS target_type,
+            td.tax_id::BIGINT               AS target_taxon_id,
+            td.organism                     AS target_organism_name,
+            td.species_group_flag::BOOLEAN  AS target_is_species_group,
+            td.chembl_id                    AS target_chembl_id,
+            td.pref_name                    AS target_name,
+            td.target_type                  AS target_type,
             EXISTS (
                 SELECT 1
                 FROM drug_mechanism AS dm
                 WHERE dm.tid = td.tid
                     AND dm.direct_interaction = 1
                     AND dm.molecular_mechanism = 1
-            ) AS target_is_mechanism
+            ) AS target_is_mechanism,
+            (substr(td.chembl_id, 7)::UBIGINT % ${target_buckets})::INTEGER
+                AS target_bucket
 
         FROM target_dictionary AS td
 
@@ -63,13 +68,13 @@ process FetchChemblTargets {
         WHERE tt.parent_type = 'PROTEIN'
 
         ORDER BY
-            td.tax_id,
+            target_bucket,
             td.chembl_id
 
-    ) TO 'chembl_targets.tsv.gz' (
-        HEADER, 
-        DELIMITER '\\t',
-        COMPRESSION GZIP
+    ) TO 'targets' (
+        FORMAT PARQUET,
+        COMPRESSION ZSTD,
+        PARTITION_BY (target_bucket)
     );
     EOF
 
@@ -87,9 +92,10 @@ process FetchChemblProteins {
     input:
     val chembl_version
     path chembl_db
+    val target_buckets
 
     output:
-    tuple val( chembl_version ), path( "chembl_proteins.tsv.gz" )
+    tuple val( chembl_version ), path( "proteins" )
 
     script:
     """
@@ -194,6 +200,8 @@ process FetchChemblProteins {
         SELECT
             tc.component_id AS target_protein_component_id,
             td.chembl_id    AS target_chembl_id,
+            (substr(td.chembl_id, 7)::UBIGINT % ${target_buckets})::INTEGER
+                AS target_bucket,
             cs.accession    AS target_protein_uniprot_id,
             tc.homologue    AS target_protein_is_homologue,
             cs.tax_id       AS target_protein_taxon_id,
@@ -230,13 +238,17 @@ process FetchChemblProteins {
         WHERE tt.parent_type = 'PROTEIN'
 
         ORDER BY
-            td.chembl_id,
+            target_bucket,
+            target_chembl_id,
             tc.component_id
 
-    ) TO 'chembl_proteins.tsv' (HEADER, DELIMITER '\t');
+    ) TO 'proteins' (
+        FORMAT PARQUET,
+        COMPRESSION ZSTD,
+        PARTITION_BY (target_bucket)
+    );
     EOF
 
-    gzip --best chembl_proteins.tsv
     rm -r duckdb
 
     """

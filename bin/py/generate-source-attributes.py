@@ -7,11 +7,9 @@ import polars as pl
 
 
 def scan(path):
-    return pl.scan_csv(
-        path,
-        separator="\t",
-        infer_schema=False,
-        null_values=["", "NA"],
+    return pl.scan_parquet(
+        f"{path}/**/*.parquet", 
+        hive_partitioning=True,
     )
 
 
@@ -86,21 +84,6 @@ def main():
             targets,
             on="target_chembl_id",
             how="semi",
-        )
-        .with_columns(
-            pl.col(
-                "interaction_is_mechanism",
-                "interaction_mechanism_is_inhibitor",
-            )
-            .str.to_lowercase()
-            .replace_strict(
-                {
-                    "true": True,
-                    "false": False,
-                    None: None,
-                },
-                return_dtype=pl.Boolean,
-            )
         )
     )
 

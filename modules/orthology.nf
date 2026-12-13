@@ -71,7 +71,7 @@ process RankHits {
     val afdb_enabled
 
     output:
-    tuple val( id ), path( "orthology.tsv.gz" )
+    tuple val( id ), path( "ranked.parquet" )
 
     script:
     def afdb = afdb_enabled ? "\"${afdb_lookup}\"" : ""

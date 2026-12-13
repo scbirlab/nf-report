@@ -39,6 +39,9 @@ workflow InteractionInfo {
     SummarizeInteractions(
         ChemblAssayCmpds.out,
         ChemblMechanisms.out,
+        chembl_db,
+        Channel.value( params.molecule_buckets ),
+        Channel.value( params.target_buckets ),
     )
 
     emit:
@@ -69,6 +72,7 @@ workflow CompoundInfo {
     VendorCounts(
         MoleculeInfo.out,
         UniChemReferences.out,
+        Channel.value( params.molecule_buckets ),
     )
 
     emit:

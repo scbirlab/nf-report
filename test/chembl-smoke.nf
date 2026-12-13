@@ -42,6 +42,8 @@ process CheckChemblFixture {
     import csv
     import gzip
     import json
+    from pathlib import Path
+    import polars as pl
 
     with open('${provenance}') as f:
         metadata = json.load(f)
@@ -51,12 +53,19 @@ process CheckChemblFixture {
     assert metadata['version_source'] == 'sqlite:version.name'
 
     def rows(path):
+        if Path(path).is_dir():
+            return pl.read_parquet(
+                f'{path}/**/*.parquet', 
+                hive_partitioning=True,
+            ).to_dicts()
+        if path.endswith('.parquet'):
+            return pl.read_parquet(path).to_dicts()
         opener = gzip.open if path.endswith('.gz') else open
         with opener(path, 'rt') as f:
             return list(csv.DictReader(f, delimiter='\\t'))
 
     def flag(value):
-        return value.lower() in ('true', '1')
+        return str(value).lower() in ('true', '1')
 
     a, b, ab = ('CHEMBL900000001', 'CHEMBL900000002', 'CHEMBL900000003')
     compound, parent, mechanism_only = ('CHEMBL900000011', 'CHEMBL900000012', 'CHEMBL900000013')
@@ -85,6 +94,9 @@ process CheckChemblFixture {
     by_pair = {(r['target_chembl_id'], r['molecule_chembl_id']): r for r in interactions}
     assert set(by_pair) == {(a, compound), (ab, compound), (b, mechanism_only)}, by_pair
     assert len(by_pair) == len(interactions)
+    for row in interactions:
+        assert int(row['molecule_parent_chembl_id'][6:]) % ${params.molecule_buckets} == row['molecule_bucket']
+        assert int(row['target_chembl_id'][6:]) % ${params.target_buckets} == row['target_bucket']
     assert float(by_pair[a, compound]['interaction_pchembl_max']) == 7.0
     assert flag(by_pair[ab, compound]['interaction_from_assay'])
     assert flag(by_pair[ab, compound]['interaction_is_mechanism'])
@@ -112,15 +124,20 @@ workflow {
     )
     version = ChemblDatabaseInfo.out.version
 
-    FetchChemblTargets(version, db)
-    FetchChemblProteins(version, db)
+    FetchChemblTargets(version, db, Channel.value(params.target_buckets))
+    FetchChemblProteins(version, db, Channel.value(params.target_buckets))
     ChemblTargetTaxonomy(version, db)
     targets = FetchChemblTargets.out.map { v -> v[1] }
     proteins = FetchChemblProteins.out.map { v -> v[1] }
 
     ChemblAssayCmpds(targets, Channel.value('target_chembl_id'), version, db, Channel.value(0.0))
     ChemblMechanisms(version, db)
-    SummarizeInteractions(ChemblAssayCmpds.out, ChemblMechanisms.out)
+    SummarizeInteractions(
+        ChemblAssayCmpds.out, 
+        ChemblMechanisms.out, db,
+        Channel.value(params.molecule_buckets), 
+        Channel.value(params.target_buckets)
+    )
     MoleculeInfo(SummarizeInteractions.out, Channel.value('molecule_chembl_id'), version, db)
     ChemblTox(Channel.value(['HCT116']), version, db)
 

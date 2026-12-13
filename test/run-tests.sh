@@ -82,7 +82,7 @@ nextflow run ../.. \
     --outputs "$molecular_outputs" \
     --chembl_db "$chembl_db" \
     --unichem_db "$unichem_db" \
-    --essentiality "$script_dir/fixtures/essentiality.tsv" \
+    --essentiality "$script_dir/fixtures/essentiality" \
     --inhibitors \
     --metapaths \
     --test

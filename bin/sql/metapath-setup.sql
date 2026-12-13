@@ -20,20 +20,20 @@ CREATE TEMP TABLE essentiality (
 INSERT INTO essentiality
 
 SELECT
-    ortholog_taxon_id::BIGINT,
-    ortholog_uniprot_id,
-    ortholog_is_essential::BOOLEAN
+    COLUMNS('^(ortholog_)?taxon_id$')::BIGINT
+        AS ortholog_taxon_id,
+    COLUMNS('^(ortholog_)?uniprot_id$')::VARCHAR
+        AS ortholog_uniprot_id,
+    COLUMNS('^(ortholog_)?is_essential$')::BOOLEAN
+        AS ortholog_is_essential
 
-FROM read_csv(
-    'annotation/*',
-    delim = '\t',
-    header = true,
-    all_varchar = true,
-    nullstr = ['', 'NA']
+FROM read_parquet(
+    'annotation/**/*.parquet',
+    hive_partitioning = true
 )
 
 WHERE
-    ortholog_taxon_id::BIGINT
+    COLUMNS('^(ortholog_)?taxon_id$')::BIGINT
         = getvariable('taxon_id');
 
 

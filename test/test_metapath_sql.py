@@ -427,25 +427,19 @@ def test_parent_route_reduction(tmp_path, plan):
     assert row["pchembl_at_max_identity__all"] == ""
 
 
-import gzip
+import polars as pl
 
 
-def write_gzip_tsv(path, rows):
-
-    with gzip.open(
-        path,
-        "wt",
-        newline="",
-    ) as handle:
-
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=list(rows[0]),
-            delimiter="\t",
+def write_parquet(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df = pl.DataFrame(rows)
+    if "orthology_afdb_same_cluster" in df.columns:
+        df = df.with_columns(
+            pl.col("orthology_afdb_same_cluster").cast(pl.Boolean),
+            pl.col("target_protein_afdb_cluster_id").cast(pl.String),
+            pl.col("ortholog_afdb_cluster_id").cast(pl.String),
         )
-
-        writer.writeheader()
-        writer.writerows(rows)
+    df.write_parquet(path)
 
 
 def test_source_taxon_context(tmp_path):
@@ -553,18 +547,18 @@ def test_source_taxon_context(tmp_path):
 
     ]
 
-    write_gzip_tsv(
-        tmp_path / "targets.tsv.gz",
+    write_parquet(
+        tmp_path / "targets/target_bucket=0/data.parquet",
         targets,
     )
 
-    write_gzip_tsv(
-        tmp_path / "components.tsv.gz",
+    write_parquet(
+        tmp_path / "components/target_bucket=0/data.parquet",
         components,
     )
 
-    write_gzip_tsv(
-        tmp_path / "orthology.tsv.gz",
+    write_parquet(
+        tmp_path / "orthology.parquet",
         alignments,
     )
 
@@ -659,3 +653,65 @@ def test_source_taxon_context(tmp_path):
         r["ortholog_is_essential"] == ""
         for r in rows
     )
+@pytest.mark.parametrize("source", ["molecule", "molecule_parent"])
+def test_physical_bucket_reduction(tmp_path, plan, source):
+    from polars.testing import assert_frame_equal
+
+    (tmp_path / "features").mkdir()
+    fixture = ROUTES.replace("molecule_routes", "fixture_routes")
+    setup = fixture + """
+    CREATE TEMP TABLE target_routes AS
+    SELECT DISTINCT * EXCLUDE (
+        molecule_chembl_id, interaction_pchembl_max,
+        interaction_mechanism_is_inhibitor
+    )
+    FROM fixture_routes;
+    """
+    execute_sql(setup + """
+    COPY (
+        SELECT DISTINCT
+            CASE WHEN target_chembl_id = 'T2' THEN 'CHEMBL12'
+                 ELSE 'CHEMBL11' END AS molecule_chembl_id,
+            'CHEMBL3' AS molecule_parent_chembl_id,
+            target_chembl_id, interaction_pchembl_max,
+            interaction_mechanism_is_inhibitor,
+            0 AS molecule_bucket,
+            CASE WHEN target_chembl_id = 'T2' THEN 1 ELSE 0 END AS target_bucket
+        FROM fixture_routes
+        UNION ALL
+        SELECT DISTINCT 'CHEMBL13', 'CHEMBL4', target_chembl_id,
+            interaction_pchembl_max, interaction_mechanism_is_inhibitor, 1, 0
+        FROM fixture_routes WHERE target_chembl_id = 'T1'
+    ) TO 'interactions' (
+        FORMAT PARQUET, PARTITION_BY (molecule_bucket, target_bucket)
+    );
+
+    COPY (
+        SELECT * FROM (VALUES
+            ('CHEMBL11', 'CHEMBL3', 0),
+            ('CHEMBL12', 'CHEMBL3', 0),
+            ('CHEMBL13', 'CHEMBL4', 1)
+        ) AS t(molecule_chembl_id, molecule_parent_chembl_id, molecule_bucket)
+    ) TO 'molecules' (FORMAT PARQUET, PARTITION_BY (molecule_bucket));
+    """, tmp_path)
+
+    setup += "SET VARIABLE molecule_buckets = 3;\n"
+    setup += (ROOT / "bin/sql/metapath-molecule-relations.sql").read_text()
+
+    execute_sql(setup + generator.generate_source_sql(plan, source), tmp_path)
+    expected = {}
+    for path in (tmp_path / "features").glob("*.parquet"):
+        expected[path.name] = pl.read_parquet(path)
+        path.unlink()
+
+    execute_sql(
+        setup + generator.generate_partitioned_source_sql(plan, source, buckets=3),
+        tmp_path,
+    )
+    for filename, frame in expected.items():
+        keys = next(
+            row["key"] for row in plan["outputs"]
+            if row["table"] + ".parquet" == filename
+        )
+        actual = pl.read_parquet(tmp_path / "features" / filename)
+        assert_frame_equal(actual.sort(keys), frame.sort(keys))

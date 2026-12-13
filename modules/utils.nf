@@ -70,15 +70,17 @@ process MergeTables {
 
     tag "${id}${ 
         (args.dir && args.filename) 
-        ? " -> ${args.dir}/${id}.${args.filename}.gz" 
+        ? " -> ${args.dir}/${args.filename}" 
         : ""  
     }"
-    stageInMode 'link'
 
     publishDir( 
         "${params.outputs}", 
         mode: 'copy',
-        saveAs: { (args.dir && args.filename) ? "${args.dir}/${id}.${args.filename}.gz" : null },
+        saveAs: { 
+            (args.dir && args.filename) 
+            ? "${args.dir}/${args.filename}" 
+            : null },
     )
 
     input:
@@ -88,16 +90,20 @@ process MergeTables {
     val args
 
     output:
-    tuple val( id ), path( 'merged.tsv.gz' )
+    tuple val( id ), path( 'merged' )
 
     script:
     def full_key = args.key.join('", "')
     def do_retain = args.retain ? "True" : "False"
     def retain_list = args.retain ? "['${args.retain.join("', '")}']" : "[]"
+    def partition = groovy.json.JsonOutput.toJson(args.partition ?: [])
+    def sort = groovy.json.JsonOutput.toJson(args.sort ?: [])
     """
     #!/usr/bin/env python
 
     from glob import glob
+    from pathlib import Path
+    from urllib.parse import quote
 
     import polars as pl
 
@@ -112,25 +118,28 @@ process MergeTables {
         )
 
     
-    def resolve_glob(x: str):
-        x0 = glob(x)
-        if len(x0) > 1:
-            return x
-        else:
-            return x0[0]
+    def scan(x):
+        files = []
+        for match in sorted(glob(x)):
+            path = Path(match)
+            if path.is_dir():
+                files.extend(str(p) for p in sorted(path.rglob("*.parquet")))
+            else:
+                files.append(str(path))
+        if not files:
+            raise ValueError(f"No input files matching {x}")
+        if all(p.endswith(".parquet") for p in files):
+            return pl.scan_parquet(files, hive_partitioning=True)
+        if all(p.endswith((".tsv", ".tsv.gz")) for p in files):
+            return pl.scan_csv(files, separator="\\t")
+        raise ValueError(f"Unsupported or mixed input formats: {files}")
 
-
-    def scan_csv(x: str):
-        return pl.scan_csv(
-            resolve_glob(x), 
-            separator="\\t",
-        )
 
     df = (
-        scan_csv("left-*/*")
+        scan("left-*/*")
         .pipe(
             merge,
-            scan_csv("right-*/*"),
+            scan("right-*/*"),
             on=["${full_key}"],
             how="${args.how}",
             validate="${args.validate ?: "m:m"}",
@@ -140,15 +149,33 @@ process MergeTables {
     if ${do_retain}:
         df = df.select(${retain_list})
     
-    df = (
-        df
-        .unique()
-        .sink_csv(
-            "merged.tsv.gz",
-            separator="\\t",
-            compression="gzip",
-        )
-    )
+    partition = ${partition}
+    sort = ${sort}
+    df = df.unique()
+    if sort:
+        df = df.sort(sort)
+
+    root = Path("merged")
+    root.mkdir()
+    if not partition:
+        df.sink_parquet(root / "data.parquet", compression="zstd")
+    else:
+        frame = df.collect()
+        if frame.is_empty():
+            frame.write_parquet(root / "data.parquet", compression="zstd")
+        else:
+            partitioned_df = frame.partition_by(
+                partition, 
+                as_dict=True, 
+                include_key=False,
+            )
+            for values, group in partitioned_df.items():
+                directory = root
+                for key, value in zip(partition, values):
+                    encoded = "__HIVE_DEFAULT_PARTITION__" if value is None else quote(str(value), safe="")
+                    directory /= f"{key}={encoded}"
+                directory.mkdir(parents=True, exist_ok=True)
+                group.write_parquet(directory / "data.parquet", compression="zstd")
 
     """
 }
@@ -191,11 +218,11 @@ process merge_tox_gnomad {
 
 
     (
-        pl.scan_csv("${targets}", separator="\\t")
+        pl.scan_parquet("${targets}/**/*.parquet", hive_partitioning=True)
         .filter(pl.col("target_taxon_id") == 9606)
         .pipe(
             merge,
-            pl.scan_csv("${proteins}", separator="\\t"),
+            pl.scan_parquet("${proteins}/**/*.parquet", hive_partitioning=True),
             on=["target_chembl_id"],
             how="${how}",
             validate="1:m",

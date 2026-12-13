@@ -39,11 +39,9 @@ process AFDBClusters {
 
         SELECT DISTINCT
             target_protein_afdb_uniprot_id AS uniprot_id
-        FROM read_csv(
-            '${proteins}',
-            delim = '\\t',
-            header = true,
-            all_varchar = true
+        FROM read_parquet(
+            '${proteins}/**/*.parquet', 
+            hive_partitioning=true
         )
         WHERE
             target_protein_afdb_uniprot_id IS NOT NULL;

@@ -29,6 +29,16 @@ ACCESSION_PATTERN = (
 
 
 def read_table(path):
+    if isinstance(path, str):
+        source = Path(path)
+        if source.is_dir() or source.suffix == ".parquet":
+            pattern = str(source / "**" / "*.parquet") if source.is_dir() else path
+            return pl.read_parquet(
+                pattern, 
+                hive_partitioning=False,
+            ).with_columns(
+                pl.all().cast(pl.String)
+            )
     return pl.scan_csv(
         path,
         separator="\t",
@@ -283,10 +293,9 @@ def main():
             read_table(args.mappings),
         )
 
-        mapping.write_csv(
-            "protein-accessions.tsv.gz",
-            separator="\t",
-            compression="gzip",
+        mapping.write_parquet(
+            "protein-accessions.parquet",
+            compression="zstd",
         )
 
         (

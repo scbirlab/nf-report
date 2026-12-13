@@ -1,30 +1,7 @@
 CREATE TEMP VIEW interactions AS
 
 SELECT *
-FROM read_csv(
-    'interactions.tsv.gz',
-    delim = '\t',
-    header = true,
-    nullstr = ['', 'NA'],
-    types = {
-        'molecule_chembl_id': 'VARCHAR',
-        'target_chembl_id': 'VARCHAR',
-
-        'interaction_is_mechanism': 'BOOLEAN',
-        'interaction_mechanism_is_inhibitor': 'BOOLEAN',
-        'interaction_from_assay': 'BOOLEAN',
-        'interaction_from_binding_assay': 'BOOLEAN',
-        'interaction_from_functional_assay': 'BOOLEAN',
-        'interaction_is_confident_assay': 'BOOLEAN',
-
-        'interaction_pchembl_max': 'DOUBLE',
-        'interaction_pchembl_median': 'DOUBLE',
-        'interaction_pchembl_confident_max': 'DOUBLE',
-        'interaction_pchembl_direct_max': 'DOUBLE',
-        'interaction_pchembl_confident_binding_max': 'DOUBLE',
-        'interaction_pchembl_confident_functional_max': 'DOUBLE'
-    }
-);
+FROM read_parquet('interactions/**/*.parquet', hive_partitioning = true);
 
 
 SELECT CASE
@@ -54,7 +31,7 @@ CREATE TEMP VIEW molecule_routes AS
 
 SELECT
     t.*,
-    i.* EXCLUDE (target_chembl_id)
+    i.* EXCLUDE (target_chembl_id, molecule_parent_chembl_id, target_bucket)
 
 FROM interactions AS i
 
@@ -65,13 +42,7 @@ JOIN target_routes AS t
 CREATE TEMP VIEW molecules AS
 
 SELECT *
-FROM read_csv(
-    'molecules.tsv.gz',
-    delim = '\t',
-    header = true,
-    all_varchar = true,
-    nullstr = ['', 'NA']
-);
+FROM read_parquet('molecules/**/*.parquet', hive_partitioning = true);
 
 
 CREATE TEMP VIEW molecule_hierarchy AS
@@ -106,6 +77,24 @@ SELECT CASE
     ELSE TRUE
 
 END;
+
+
+-- Guard against a mismatched bucket count or a mispartitioned dataset.
+SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM interactions
+    WHERE molecule_parent_chembl_id IS NULL
+       OR molecule_bucket IS DISTINCT FROM
+          (substr(molecule_parent_chembl_id, 7)::UBIGINT
+           % getvariable('molecule_buckets'))::INTEGER
+) THEN error('Invalid physical molecule bucket') ELSE true END;
+
+
+-- Confirm that the physical parent assignment agrees with the hierarchy.
+SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM interactions AS i
+    JOIN molecule_hierarchy AS h USING (molecule_chembl_id)
+    WHERE i.molecule_parent_chembl_id IS DISTINCT FROM h.molecule_parent_chembl_id
+) THEN error('Inconsistent interaction parent identifiers') ELSE true END;
 
 
 -- Ensure no pharmacological interactions are lost

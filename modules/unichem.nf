@@ -18,7 +18,9 @@ process UniChemReferences {
     """
     set -euox pipefail
 
+    mkdir duckdb
     duckdb -bail :memory: << 'EOF'
+    SET temp_directory='duckdb';
 
     SET threads = ${task.cpus};
 
@@ -66,11 +68,9 @@ process UniChemReferences {
                 molecule_chembl_id,
                 molecule_parent_chembl_id
             ]) AS molecule_chembl_id
-            FROM read_csv(
+            FROM read_parquet(
                 '${table}',
-                delim = '\\t',
-                header = true,
-                all_varchar = true
+                hive_partitioning = true
             )
         )
         WHERE molecule_chembl_id IS NOT NULL;
@@ -100,6 +100,9 @@ process UniChemReferences {
     );
 
     EOF
+
+    rm -r duckdb
+
     """
 
 }
@@ -115,27 +118,27 @@ process VendorCounts {
     )
 
     input:
-    path molecules
+    path molecules, stageAs: 'input_table'
     path references
+    val molecule_buckets
 
     output:
-    path "molecules.tsv.gz"
+    path "molecules"
 
     script:
     """
     set -euox pipefail
 
+    mkdir duckdb
     duckdb -bail :memory: << 'EOF'
+    SET temp_directory='duckdb';
 
     SET threads = ${task.cpus};
 
     CREATE TEMP VIEW molecules AS
         SELECT *
-        FROM read_csv(
-            '${molecules}',
-            delim = '\\t',
-            header = true,
-            all_varchar = true
+        FROM read_parquet(
+            '${molecules}'
         );
 
     CREATE TEMP VIEW vendor_counts AS
@@ -152,7 +155,7 @@ process VendorCounts {
         WHERE unichem_source_is_vendor::BOOLEAN IS TRUE
         GROUP BY molecule_chembl_id;
 
-    COPY (
+    CREATE TEMP VIEW enriched AS
         SELECT
             m.*,
 
@@ -167,7 +170,10 @@ process VendorCounts {
 
             CASE WHEN m.molecule_parent_chembl_id IS NOT NULL
                 THEN COALESCE(p.n_references, 0)
-            END AS molecule_parent_n_vendor_references
+            END AS molecule_parent_n_vendor_references,
+
+            (substr(coalesce(m.molecule_parent_chembl_id, m.molecule_chembl_id), 7)::UBIGINT % ${molecule_buckets})::INTEGER 
+                AS molecule_bucket
 
         FROM molecules AS m
 
@@ -177,15 +183,40 @@ process VendorCounts {
         LEFT JOIN vendor_counts AS p
             ON m.molecule_parent_chembl_id = p.molecule_chembl_id
 
-        ORDER BY m.molecule_chembl_id
+    ;
 
-    ) TO 'molecules.tsv.gz' (
-        HEADER,
-        DELIMITER '\\t',
-        COMPRESSION GZIP
+    SET threads = 1;
+    COPY (
+        SELECT * FROM enriched
+        ORDER BY 
+            molecule_bucket, 
+            coalesce(molecule_parent_chembl_id, molecule_chembl_id),
+            molecule_chembl_id
+    ) TO 'molecules' (
+        FORMAT PARQUET, COMPRESSION ZSTD,
+        PARTITION_BY (molecule_bucket)
+    );
+    COPY (
+        SELECT * EXCLUDE (molecule_bucket) 
+        FROM enriched 
+            LIMIT 0
+    ) TO 'empty.parquet' (
+        FORMAT PARQUET, 
+        COMPRESSION ZSTD
     );
 
     EOF
+
+    mkdir -p molecules
+    if ! find molecules -name '*.parquet' -print -quit | grep -q .; then
+        mkdir -p molecules/molecule_bucket=0
+        mv empty.parquet molecules/molecule_bucket=0/
+    else
+        rm empty.parquet
+    fi
+
+    rm -r duckdb
+
     """
 
 }

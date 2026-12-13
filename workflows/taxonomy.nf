@@ -62,7 +62,8 @@ workflow TargetTaxonomy {
             key: ["target_taxon_id"],
             validate: "1:1",
             dir: "tables",
-            filename: "target_taxonomy.tsv.gz",
+            filename: "target_taxonomy",
+            sort: ["target_taxon_id"],
         ] ),
     )
 

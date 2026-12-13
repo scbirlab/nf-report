@@ -50,6 +50,7 @@ workflow MetaPaths {
             checkIfExists: true,
         ) ),
         Channel.value( params.inhibitors ),
+        Channel.value( params.molecule_buckets ),
     )
 
     essentiality_input = Channel.value(
@@ -59,7 +60,7 @@ workflow MetaPaths {
             checkIfExists: true,
         )
         : file(
-            "${projectDir}/assets/empty-essentiality.tsv",
+            "${projectDir}/assets/empty-essentiality.parquet",
             checkIfExists: true,
         )
     )

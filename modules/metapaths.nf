@@ -47,6 +47,7 @@ process GenerateMetapathSQL {
     path setup
     path partition
     val interactions_enabled
+    val molecule_buckets
 
     output:
     path "sql", emit: sql
@@ -65,6 +66,7 @@ process GenerateMetapathSQL {
         --molecule-relations "${molecule_relations}" \\
         --setup "${setup}" \\
         --partition "${partition}" \\
+        --molecule-buckets ${molecule_buckets} \\
         ${interaction_arg} \\
         --output-dir sql
 
@@ -88,12 +90,12 @@ process GenerateMetapathFeatures {
 
     input:
     tuple val( id ),
-        path( orthology, stageAs: 'orthology.tsv.gz' )
+        path( orthology, stageAs: 'orthology.parquet' )
     path sql
-    path targets, stageAs: 'targets.tsv.gz'
-    path components, stageAs: 'components.tsv.gz'
-    path interactions, stageAs: 'interactions.tsv.gz'
-    path molecules, stageAs: 'molecules.tsv.gz'
+    path targets, stageAs: 'targets'
+    path components, stageAs: 'components'
+    path interactions, stageAs: 'interactions'
+    path molecules, stageAs: 'molecules'
     path essentiality, stageAs: 'annotation/*'
     path search_manifest,
         stageAs: 'target-protein-search-manifest.tsv.gz'
