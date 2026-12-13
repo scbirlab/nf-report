@@ -40,10 +40,7 @@ def literal(value):
 
 
 def columns(names):
-    return ", ".join(
-        identifier(name)
-        for name in names
-    )
+    return ", ".join(identifier(name) for name in names)
 
 
 def ordering(names):
@@ -57,11 +54,7 @@ def projection(expressions):
     return ",\n    ".join(expressions)
 
 
-def endpoint_expression(
-    feature,
-    predicate,
-    tie_columns,
-):
+def endpoint_expression(feature, predicate, tie_columns):
 
     name = identifier(feature["name"])
 
@@ -100,10 +93,7 @@ def endpoint_expression(
     )
 
 
-def taxon_expression(
-    feature,
-    endpoint_tie_columns,
-):
+def taxon_expression(feature, endpoint_tie_columns):
 
     name = identifier(feature["name"])
 
@@ -121,8 +111,7 @@ def taxon_expression(
 
     if feature["reduce"][0] == "presence":
 
-        # DuckDB's SUM returns NULL for an all-null
-        # population. Do not coalesce this to zero.
+        # Preserve NULL for an all-null population.
         return f"SUM({name})::BIGINT AS {name}"
 
     return f"{reducer}({name}) AS {name}"
@@ -157,12 +146,7 @@ def export_expressions(features):
     return expressions
 
 
-def copy_parquet(
-    relation,
-    keys,
-    features,
-    filename,
-):
+def copy_parquet(relation, keys, features, filename):
 
     expressions = [
         *map(identifier, keys),
@@ -187,7 +171,29 @@ COPY (
 def generate_source_sql(
     plan,
     source,
+    bucket=None,
+    buckets=1,
 ):
+
+    where = ""
+
+    if bucket is not None:
+
+        source_key, = plan["keys"][source]
+
+        where = (
+            f"WHERE hash({identifier(source_key)}) "
+            f"% {buckets} = {bucket}"
+        )
+
+    def output_file(sink):
+
+        table = f"{source}_to_{sink}"
+
+        if bucket is None:
+            return f"features/{table}.parquet"
+
+        return f"{table}.part-{bucket:04d}.parquet"
 
     outputs = {
         row["sink"]: row
@@ -196,7 +202,6 @@ def generate_source_sql(
     }
 
     taxon_output = outputs["ortholog_taxon"]
-
     endpoint_output = outputs.get("ortholog")
 
     features = taxon_output["features"]
@@ -281,6 +286,8 @@ SELECT
 
 FROM {identifier(source + "_routes")}
 
+{where}
+
 GROUP BY {columns(endpoint_keys)};
 """,
 
@@ -293,7 +300,7 @@ GROUP BY {columns(endpoint_keys)};
                 endpoint_table,
                 endpoint_keys,
                 features,
-                f"features/{source}_to_ortholog.parquet",
+                output_file("ortholog"),
             )
         )
 
@@ -313,13 +320,71 @@ GROUP BY {columns(taxon_keys)};
             taxon_table,
             taxon_keys,
             features,
-            f"features/{source}_to_ortholog_taxon.parquet",
+            output_file("ortholog_taxon"),
         )
     )
 
     statements.append(f"""
 DROP TABLE {identifier(taxon_table)};
 DROP TABLE {identifier(endpoint_table)};
+""")
+
+    return "\n".join(statements)
+
+
+def generate_partitioned_source_sql(
+    plan,
+    source,
+    buckets=32,
+):
+
+    if buckets < 1:
+        raise ValueError("buckets must be positive")
+
+    if buckets == 1:
+        return generate_source_sql(plan, source)
+
+    statements = []
+
+    for bucket in range(buckets):
+
+        statements.append(
+            f".print {source}: bucket {bucket + 1}/{buckets}"
+        )
+
+        statements.append(
+            generate_source_sql(
+                plan,
+                source,
+                bucket=bucket,
+                buckets=buckets,
+            )
+        )
+
+    for output in plan["outputs"]:
+
+        if output["source"] != source:
+            continue
+
+        table = output["table"]
+
+        files = ", ".join(
+            literal(
+                f"{table}.part-{bucket:04d}.parquet"
+            )
+            for bucket in range(buckets)
+        )
+
+        statements.append(f"""
+COPY (
+    SELECT *
+    FROM read_parquet([{files}])
+)
+TO {literal(f"features/{table}.parquet")}
+(
+    FORMAT PARQUET,
+    COMPRESSION ZSTD
+);
 """)
 
     return "\n".join(statements)
@@ -353,14 +418,17 @@ def generate_sql(
         ".read sql/setup.sql",
         ".read sql/relations.sql",
     ]
+
     molecular_sources = {
         "molecule",
         "molecule_parent",
     }
+
     if (
         interactions_enabled
         and molecular_sources.intersection(plan["sources"])
     ):
+
         statements.append(
             ".read sql/molecule-relations.sql"
         )
@@ -371,32 +439,47 @@ def generate_sql(
         "molecule",
         "molecule_parent",
     ):
+
         if source not in plan["sources"]:
             continue
+
         if source in molecular_sources and not interactions_enabled:
             continue
+
         (output / f"{source}.sql").write_text(
-            generate_source_sql(plan, source)
+            generate_partitioned_source_sql(
+                plan,
+                source,
+                buckets=32 if source in molecular_sources else 1,
+            )
         )
-        statements.append(
-            f".read sql/{source}.sql"
-        )
+
+        statements.extend([
+            f".print Starting {source} aggregation",
+            f".read sql/{source}.sql",
+            f".print Finished {source} aggregation",
+        ])
 
     statements.append(
         ".read sql/partition.sql"
     )
+
     (output / "run.sql").write_text(
         "\n".join(statements) + "\n"
     )
+
     (output / "plan-digest.txt").write_text(
         plan.get("plan_digest", "") + "\n"
     )
+
     sql_digest = hashlib.sha256()
 
     for path in sorted(output.glob("*.sql")):
+
         sql_digest.update(
             path.name.encode() + b"\0"
         )
+
         sql_digest.update(
             path.read_bytes() + b"\0"
         )

@@ -59,7 +59,7 @@ workflow Orthology {
             .collect( sort: true ),
          proteins,
       )
-      afdb_lookup = AFDBClusters.out
+      afdb_lookup = AFDBClusters.out.first()
 
    } else {
 
@@ -101,7 +101,7 @@ workflow Orthology {
 
    AnnotateCoverage(
       RankHits.out,
-      FindCoverageCutoff.out.cutoff,
+      FindCoverageCutoff.out.cutoff.first(),
    )
 
    emit:

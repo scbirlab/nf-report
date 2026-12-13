@@ -110,21 +110,22 @@ process GenerateMetapathFeatures {
         emit: metadata
 
     script:
+    def memory_mb = (task.memory.toMega() * 0.8) as long
     """
     set -euox pipefail
 
-    mkdir -p features
+    mkdir -p features duckdb-spill
 
     duckdb -bail metapaths.duckdb <<'EOF'
 
     SET threads = ${task.cpus};
+    SET memory_limit = '${memory_mb}MiB';
+    SET temp_directory = 'duckdb-spill';
+    SET preserve_insertion_order = false;
 
     SET VARIABLE taxon_id = ${id}::BIGINT;
-
     SET VARIABLE diamond_max_hits = ${diamond_max_hits};
-
     SET VARIABLE interactions_enabled = ${interactions_enabled};
-
     SET VARIABLE essentiality_enabled = ${essentiality_enabled};
 
     .read '${sql}/run.sql'

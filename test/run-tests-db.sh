@@ -36,6 +36,7 @@ nextflow run ../.. \
     -work-dir "$script_dir"/work \
     -with-dag "$script_dir"/sheet/dag.html \
     --plots \
+    --test \
     --inhibitors \
     --metapaths \
     --fetch_tox \

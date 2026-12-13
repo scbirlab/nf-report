@@ -1,7 +1,6 @@
 process BuildDiamondDB {
 
     stageInMode 'link'
-    time '1h'
 
     tag "${id}"
 
@@ -28,6 +27,8 @@ process BuildDiamondDB {
 process Diamond {
 
     tag "${id}"
+
+    stageInMode 'link'
 
     publishDir( 
         "${params.outputs}/diamond/hits", 
