@@ -47,6 +47,7 @@ process GenerateMetapathSQL {
     path setup
     path partition
     val interactions_enabled
+    val molecule_buckets
 
     output:
     path "sql", emit: sql
@@ -65,6 +66,7 @@ process GenerateMetapathSQL {
         --molecule-relations "${molecule_relations}" \\
         --setup "${setup}" \\
         --partition "${partition}" \\
+        --molecule-buckets ${molecule_buckets} \\
         ${interaction_arg} \\
         --output-dir sql
 

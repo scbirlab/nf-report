@@ -50,6 +50,7 @@ workflow MetaPaths {
             checkIfExists: true,
         ) ),
         Channel.value( params.inhibitors ),
+        Channel.value( params.molecule_buckets ),
     )
 
     essentiality_input = Channel.value(

@@ -172,19 +172,16 @@ def generate_source_sql(
     plan,
     source,
     bucket=None,
-    buckets=1,
 ):
 
     where = ""
 
     if bucket is not None:
 
-        source_key, = plan["keys"][source]
+        if source not in {"molecule", "molecule_parent"}:
+            raise ValueError("Only molecular sources have physical buckets")
 
-        where = (
-            f"WHERE hash({identifier(source_key)}) "
-            f"% {buckets} = {bucket}"
-        )
+        where = f"WHERE molecule_bucket = {bucket}"
 
     def output_file(sink):
 
@@ -357,7 +354,6 @@ def generate_partitioned_source_sql(
                 plan,
                 source,
                 bucket=bucket,
-                buckets=buckets,
             )
         )
 
@@ -398,7 +394,11 @@ def generate_sql(
     partition,
     output,
     interactions_enabled=False,
+    molecule_buckets=32,
 ):
+
+    if molecule_buckets < 1:
+        raise ValueError("molecule_buckets must be positive")
 
     output.mkdir(parents=True, exist_ok=True)
 
@@ -429,9 +429,10 @@ def generate_sql(
         and molecular_sources.intersection(plan["sources"])
     ):
 
-        statements.append(
-            ".read sql/molecule-relations.sql"
-        )
+        statements.extend([
+            f"SET VARIABLE molecule_buckets = {molecule_buckets};",
+            ".read sql/molecule-relations.sql",
+        ])
 
     for source in (
         "target_protein",
@@ -450,7 +451,7 @@ def generate_sql(
             generate_partitioned_source_sql(
                 plan,
                 source,
-                buckets=32 if source in molecular_sources else 1,
+                buckets=molecule_buckets if source in molecular_sources else 1,
             )
         )
 
@@ -528,6 +529,12 @@ def main():
     )
 
     parser.add_argument(
+        "--molecule-buckets",
+        type=int,
+        default=32,
+    )
+
+    parser.add_argument(
         "--output-dir",
         type=Path,
         default=Path("sql"),
@@ -545,6 +552,7 @@ def main():
         args.partition,
         args.output_dir,
         interactions_enabled=args.interactions,
+        molecule_buckets=args.molecule_buckets,
     )
 
 

@@ -31,7 +31,7 @@ CREATE TEMP VIEW molecule_routes AS
 
 SELECT
     t.*,
-    i.* EXCLUDE (target_chembl_id, molecule_parent_chembl_id, molecule_bucket, target_bucket)
+    i.* EXCLUDE (target_chembl_id, molecule_parent_chembl_id, target_bucket)
 
 FROM interactions AS i
 
@@ -77,6 +77,16 @@ SELECT CASE
     ELSE TRUE
 
 END;
+
+
+-- Guard against a mismatched bucket count or a mispartitioned dataset.
+SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM interactions
+    WHERE molecule_parent_chembl_id IS NULL
+       OR molecule_bucket IS DISTINCT FROM
+          (substr(molecule_parent_chembl_id, 7)::UBIGINT
+           % getvariable('molecule_buckets'))::INTEGER
+) THEN error('Invalid physical molecule bucket') ELSE true END;
 
 
 -- Confirm that the physical parent assignment agrees with the hierarchy.

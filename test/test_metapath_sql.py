@@ -653,3 +653,65 @@ def test_source_taxon_context(tmp_path):
         r["ortholog_is_essential"] == ""
         for r in rows
     )
+@pytest.mark.parametrize("source", ["molecule", "molecule_parent"])
+def test_physical_bucket_reduction(tmp_path, plan, source):
+    from polars.testing import assert_frame_equal
+
+    (tmp_path / "features").mkdir()
+    fixture = ROUTES.replace("molecule_routes", "fixture_routes")
+    setup = fixture + """
+    CREATE TEMP TABLE target_routes AS
+    SELECT DISTINCT * EXCLUDE (
+        molecule_chembl_id, interaction_pchembl_max,
+        interaction_mechanism_is_inhibitor
+    )
+    FROM fixture_routes;
+    """
+    execute_sql(setup + """
+    COPY (
+        SELECT DISTINCT
+            CASE WHEN target_chembl_id = 'T2' THEN 'CHEMBL12'
+                 ELSE 'CHEMBL11' END AS molecule_chembl_id,
+            'CHEMBL3' AS molecule_parent_chembl_id,
+            target_chembl_id, interaction_pchembl_max,
+            interaction_mechanism_is_inhibitor,
+            0 AS molecule_bucket,
+            CASE WHEN target_chembl_id = 'T2' THEN 1 ELSE 0 END AS target_bucket
+        FROM fixture_routes
+        UNION ALL
+        SELECT DISTINCT 'CHEMBL13', 'CHEMBL4', target_chembl_id,
+            interaction_pchembl_max, interaction_mechanism_is_inhibitor, 1, 0
+        FROM fixture_routes WHERE target_chembl_id = 'T1'
+    ) TO 'interactions' (
+        FORMAT PARQUET, PARTITION_BY (molecule_bucket, target_bucket)
+    );
+
+    COPY (
+        SELECT * FROM (VALUES
+            ('CHEMBL11', 'CHEMBL3', 0),
+            ('CHEMBL12', 'CHEMBL3', 0),
+            ('CHEMBL13', 'CHEMBL4', 1)
+        ) AS t(molecule_chembl_id, molecule_parent_chembl_id, molecule_bucket)
+    ) TO 'molecules' (FORMAT PARQUET, PARTITION_BY (molecule_bucket));
+    """, tmp_path)
+
+    setup += "SET VARIABLE molecule_buckets = 3;\n"
+    setup += (ROOT / "bin/sql/metapath-molecule-relations.sql").read_text()
+
+    execute_sql(setup + generator.generate_source_sql(plan, source), tmp_path)
+    expected = {}
+    for path in (tmp_path / "features").glob("*.parquet"):
+        expected[path.name] = pl.read_parquet(path)
+        path.unlink()
+
+    execute_sql(
+        setup + generator.generate_partitioned_source_sql(plan, source, buckets=3),
+        tmp_path,
+    )
+    for filename, frame in expected.items():
+        keys = next(
+            row["key"] for row in plan["outputs"]
+            if row["table"] + ".parquet" == filename
+        )
+        actual = pl.read_parquet(tmp_path / "features" / filename)
+        assert_frame_equal(actual.sort(keys), frame.sort(keys))
