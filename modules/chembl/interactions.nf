@@ -192,7 +192,29 @@ process SummarizeInteractions {
                 AS interaction_pchembl_median,
 
             MAX(interaction_assay_target_confidence_score)
-                AS interaction_assay_confidence_max
+                AS interaction_assay_confidence_max,
+
+            COUNT(DISTINCT interaction_activity_id) FILTER (
+                WHERE interaction_assay_target_confidence_score >= 6
+            ) AS interaction_n_confident_activities,
+
+            MAX(interaction_activity_pchembl) FILTER (
+                WHERE interaction_assay_target_confidence_score >= 6
+            ) AS interaction_pchembl_confident_max,
+
+            MAX(interaction_activity_pchembl) FILTER (
+                WHERE interaction_assay_target_confidence_score = 9
+            ) AS interaction_pchembl_direct_max,
+
+            MAX(interaction_activity_pchembl) FILTER (
+                WHERE interaction_assay_type = 'B'
+                    AND interaction_assay_target_confidence_score >= 6
+            ) AS interaction_pchembl_confident_binding_max,
+
+            MAX(interaction_activity_pchembl) FILTER (
+                WHERE interaction_assay_type = 'F'
+                    AND interaction_assay_target_confidence_score >= 6
+            ) AS interaction_pchembl_confident_functional_max
 
         FROM read_csv('${assays}', delim = '\\t')
         GROUP BY
@@ -253,6 +275,17 @@ process SummarizeInteractions {
             a.interaction_pchembl_max,
             a.interaction_pchembl_median,
             a.interaction_assay_confidence_max,
+
+            COALESCE(a.interaction_n_confident_activities, 0)
+                AS interaction_n_confident_activities,
+
+            COALESCE(a.interaction_n_confident_activities, 0) > 0
+                AS interaction_is_confident_assay,
+
+            a.interaction_pchembl_confident_max,
+            a.interaction_pchembl_direct_max,
+            a.interaction_pchembl_confident_binding_max,
+            a.interaction_pchembl_confident_functional_max,
 
             m.interaction_mechanism_is_inhibitor,
             m.interaction_mechanism_action_type,

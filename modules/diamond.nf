@@ -1,9 +1,6 @@
 process BuildDiamondDB {
 
-    // a failed database build would silently drop a species from the comparison, so stop instead
-    errorStrategy 'terminate'
     stageInMode 'link'
-    time '1h'
 
     tag "${id}"
 
@@ -30,6 +27,8 @@ process BuildDiamondDB {
 process Diamond {
 
     tag "${id}"
+
+    stageInMode 'link'
 
     publishDir( 
         "${params.outputs}/diamond/hits", 

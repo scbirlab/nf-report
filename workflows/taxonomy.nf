@@ -8,6 +8,7 @@ include {
    MergeTables;
 } from '../modules/utils.nf'
 
+
 workflow OrthologTaxonomy {
 
     take:
@@ -29,6 +30,7 @@ workflow OrthologTaxonomy {
    TaxonRanks.out
 
 }
+
 
 workflow TargetTaxonomy {
 

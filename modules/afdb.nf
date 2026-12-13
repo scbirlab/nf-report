@@ -8,8 +8,9 @@ process AFDBClusters {
     )
 
     input:
-    path clusters, stageAs: 'afdb-clusters.tsv.gz'
+    path clusters
     path hits, stageAs: 'hits-??/*'
+    path proteins
 
     output:
     path "clusters.tsv.gz"
@@ -23,20 +24,29 @@ process AFDBClusters {
     SET threads = ${task.cpus};
 
     CREATE TEMP VIEW relevant_accessions AS
-        SELECT DISTINCT uniprot_id
-        FROM (
-            SELECT unnest([
-                target_protein_uniprot_id,
-                ortholog_uniprot_id
-            ]) AS uniprot_id
-            FROM read_csv(
-                'hits-*/*.tsv.gz',
-                delim = '\\t',
-                header = true,
-                all_varchar = true
-            )
+        SELECT DISTINCT
+            ortholog_uniprot_id AS uniprot_id
+        FROM read_csv(
+            'hits-*/*.tsv.gz',
+            delim = '\\t',
+            header = true,
+            all_varchar = true
         )
-        WHERE uniprot_id IS NOT NULL;
+        WHERE 
+            ortholog_uniprot_id IS NOT NULL
+
+        UNION
+
+        SELECT DISTINCT
+            target_protein_afdb_uniprot_id AS uniprot_id
+        FROM read_csv(
+            '${proteins}',
+            delim = '\\t',
+            header = true,
+            all_varchar = true
+        )
+        WHERE
+            target_protein_afdb_uniprot_id IS NOT NULL;
 
     CREATE TEMP VIEW membership AS
         SELECT DISTINCT

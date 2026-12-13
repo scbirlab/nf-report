@@ -66,6 +66,7 @@ RANK_COLUMNS = [
     "orthology_reverse_rank_uncertain", 
     "orthology_is_best_forward_hit", 
     "orthology_is_restricted_rbh",
+    "orthology_is_pseudo_rbh",
 ]
 COVERAGE_COLUMNS = [
     "orthology_geometric_coverage",

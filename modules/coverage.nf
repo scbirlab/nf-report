@@ -36,8 +36,8 @@ process FindCoverageCutoff {
     SET threads = ${task.cpus};
 
     CREATE TEMP VIEW hits AS
-        SELECT
-            target_protein_uniprot_id,
+    SELECT
+            target_protein_search_id AS target_protein_uniprot_id,
             ortholog_uniprot_id,
             orthology_raw_score::BIGINT AS raw_score,
             orthology_identity::DOUBLE AS identity,

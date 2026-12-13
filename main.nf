@@ -66,7 +66,7 @@ log.info pipeline_title + """\
       min. pChEMBL         : ${params.min_pchembl}
       min. LOEUF           : ${params.min_loeuf}
       min. ID              : ${params.min_identity}
-      min. coverage        : ${params.min_coverage}
+      coverage fallback    : ${params.coverage_cutoff_fallback}
       DIAMOND e-value      : ${params.diamond_evalue}
       DIAMOND max. hits    : ${params.diamond_max_hits} (0 = uncapped)
       batch size           : ${params.batch_size}
@@ -91,10 +91,6 @@ include {
 include { 
    factorise_nmf;
 } from './modules/nmf.nf'
-include { 
-   SummarizeOrthology;
-   FindCoverageCutoff;
-} from './modules/orthology.nf'
 include {
    DescribeProvenance;
 } from './modules/provenance.nf'
@@ -107,19 +103,11 @@ include {
    umaps_of_rbh_nmf;
 } from './modules/umap.nf'
 include { 
-   StackTables;
-   StackTables as stack_tables2;
-   StackTables as stack_tables3;
    StackTables as stack_tables4;
-   StackTables as stack_tables5;
-   filter_target_list;
    make_rbh_matrix;
    merge_tox_gnomad;
-   MergeTables;
-   MergeTables as merge_tables2;
-   MergeTables as merge_tables3;
-   MergeTables as merge_tables4;
 } from './modules/utils.nf'
+
 
 include {
    Setup;
@@ -142,6 +130,9 @@ include {
    CompoundInfo;
    InteractionInfo;
 } from './workflows/compounds.nf'
+include {
+   MetaPaths;
+} from './workflows/metapaths.nf'
 
 
 workflow {
@@ -209,7 +200,7 @@ workflow {
    )
 
    orthologs = OrthologInfo(
-      orthology_ch,
+      orthology_ch.hits,
       ortholog_seq_ch,
    )
    if ( params.plots ) {
@@ -244,12 +235,32 @@ workflow {
 
    }
 
-   // SummarizeOrthology(
-   //    RankHits.out.collect { v -> v[-1] }
-   //       .combine(
-   //          OrthologInfo.out.collect { v -> v[-1] },
-   //       ),
-   // )
+   if ( params.metapaths ) {
+
+      MetaPaths(
+         orthology_ch.hits,
+         orthology_ch.target_protein_search_manifest,
+         params.inhibitors
+            ? interaction_ch
+            : Channel.value( file(
+            "${projectDir}/assets/placeholder",
+            checkIfExists: true,
+         ) ),
+         params.inhibitors
+            ? compound_ch.molecules
+            : Channel.value( file(
+            "${projectDir}/assets/placeholder",
+            checkIfExists: true,
+         ) ),
+         targets.targets,
+         targets.proteins,
+         Channel.value( file(
+            params.metapath_spec,
+            checkIfExists: true,
+         ) ),
+      )
+
+   }
 
    // stack_tables4.out
    //    .combine( TaxonRanks.out )
