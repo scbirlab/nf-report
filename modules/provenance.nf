@@ -12,7 +12,7 @@ process DescribeProvenance {
         path( tables, stageAs: 'ranked-????/*' )
     path target_taxonomy, stageAs: 'target_taxonomy.tsv.gz'
     path ortholog_taxonomy, stageAs: 'ortholog_taxonomy.tsv'
-    path proteins, stageAs: 'protein.tsv.gz'
+    path proteins, stageAs: 'components'
     path driver
     val coverage_column
 
@@ -56,7 +56,7 @@ process DescribeProvenance {
 
     CREATE TEMP TABLE hits AS
         SELECT DISTINCT
-            COALESCE(h.target_taxon_id, 'Unknown')
+            COALESCE(h.target_taxon_id::VARCHAR, 'Unknown')
                 AS target_taxon_id,
             h.target_protein_uniprot_id,
             p.ortholog_taxon_id,
@@ -64,11 +64,8 @@ process DescribeProvenance {
             h.${coverage_column}::BOOLEAN AS pass_coverage,
             h.orthology_is_best_forward_hit::BOOLEAN AS bh,
             h.orthology_is_restricted_rbh::BOOLEAN AS rbh
-        FROM read_csv(
-            'ranked-*/*.tsv.gz',
-            delim = '\\t',
-            header = true,
-            all_varchar = true,
+        FROM read_parquet(
+            'ranked-*/*.parquet', 
             filename = true
         ) AS h
         LEFT JOIN partitions AS p
@@ -178,11 +175,9 @@ process DescribeProvenance {
                 unnest(
                     string_split(target_protein_ec_numbers, ';')
                 ) AS ec_number
-            FROM read_csv(
-                '${proteins}',
-                delim = '\\t',
-                header = true,
-                all_varchar = true
+            FROM read_parquet(
+                '${proteins}/**/*.parquet', 
+                hive_partitioning=true
             )
             WHERE target_protein_ec_numbers IS NOT NULL
         ),

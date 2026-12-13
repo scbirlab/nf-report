@@ -1,7 +1,6 @@
 process ChemblAssayCmpds {
 
     tag "v${chembl_version}: pChEMBL ≥ ${min_pchembl}"
-    stageInMode 'link'
 
     publishDir( 
         "${params.outputs}/compounds",
@@ -38,10 +37,9 @@ process ChemblAssayCmpds {
     CREATE TEMP VIEW targets AS
         SELECT 
             DISTINCT "${column}" AS target_chembl_id
-        FROM read_csv(
-            '${target_table}',
-            delim = '\\t',
-            header = true
+        FROM read_parquet(
+            '${target_table}/**/*.parquet', 
+            hive_partitioning=true
         );
     COPY (
         SELECT DISTINCT
@@ -67,7 +65,10 @@ process ChemblAssayCmpds {
             a.assay_type IN ('F', 'B')
             AND act.pchembl_value >= ${min_pchembl}
             AND COALESCE(act.potential_duplicate, 0) = 0
-    ) TO 'assays.tsv' (HEADER, DELIMITER '\\t');
+    ) TO 'assays.parquet' (
+        FORMAT PARQUET, 
+        COMPRESSION ZSTD
+    );
     EOF
 
     gzip --best assays.tsv
@@ -129,7 +130,10 @@ process ChemblMechanisms {
         WHERE
             mech.direct_interaction = 1
             AND mech.molecular_mechanism = 1
-    ) TO 'mechanisms.tsv' (HEADER, DELIMITER '\\t');
+    ) TO 'mechanisms.parqet' (
+        FORMAT PARQUET, 
+        COMPRESSION ZSTD
+    );
     EOF
 
     gzip --best mechanisms.tsv
@@ -154,17 +158,25 @@ process SummarizeInteractions {
     input:
     path assays
     path mechanisms
+    path chembl_db
+    val molecule_buckets
+    val target_buckets
 
     output:
-    path "interactions.tsv.gz"
+    path "interactions"
 
     script:
     """
     set -euox pipefail
 
+    mkdir -p duckdb
     duckdb -bail <<'EOF'
 
     SET threads = ${task.cpus};
+    SET home_directory = 'duckdb';
+    INSTALL sqlite;
+    LOAD sqlite;
+    ATTACH '${chembl_db}' AS chembl (TYPE sqlite, READ_ONLY);
 
     CREATE TEMP VIEW assay_summary AS
         SELECT
@@ -216,7 +228,9 @@ process SummarizeInteractions {
                     AND interaction_assay_target_confidence_score >= 6
             ) AS interaction_pchembl_confident_functional_max
 
-        FROM read_csv('${assays}', delim = '\\t')
+        FROM read_parqet(
+            '${assays}'
+        )
         GROUP BY
             target_chembl_id,
             molecule_chembl_id;
@@ -241,12 +255,14 @@ process SummarizeInteractions {
                 ';' ORDER BY interaction_mechanism_of_action
             ) AS interaction_mechanism_of_action
 
-        FROM read_csv('${mechanisms}', delim = '\\t')
+        FROM read_parquet(
+            '${mechanisms}'
+        )
         GROUP BY
             target_chembl_id,
             molecule_chembl_id;
     
-    COPY (
+    CREATE TEMP TABLE summary AS
         SELECT
             COALESCE(a.target_chembl_id, m.target_chembl_id)
                 AS target_chembl_id,
@@ -296,12 +312,71 @@ process SummarizeInteractions {
             ON 
                 a.target_chembl_id = m.target_chembl_id
                 AND a.molecule_chembl_id = m.molecule_chembl_id
-    ) TO 'interactions.tsv.gz' (
-        HEADER, 
-        DELIMITER '\\t',
-        COMPRESSION GZIP
+    ;
+
+    CREATE TEMP TABLE hierarchy AS
+        SELECT DISTINCT
+            md.chembl_id AS molecule_chembl_id,
+            COALESCE(p.chembl_id, md.chembl_id) AS molecule_parent_chembl_id
+        FROM chembl.main.molecule_dictionary AS md
+        LEFT JOIN chembl.main.molecule_hierarchy AS mh
+            ON md.molregno = mh.molregno
+        LEFT JOIN chembl.main.molecule_dictionary AS p
+            ON p.molregno = mh.parent_molregno
+        SEMI JOIN summary AS s ON md.chembl_id = s.molecule_chembl_id;
+
+    SELECT CASE WHEN EXISTS (
+        SELECT 1 FROM hierarchy GROUP BY molecule_chembl_id HAVING count(*) > 1
+    ) OR EXISTS (
+        SELECT 1 FROM summary ANTI JOIN hierarchy USING (molecule_chembl_id)
+    ) OR EXISTS (
+        SELECT 1 FROM summary
+        WHERE target_chembl_id IS NULL OR molecule_chembl_id IS NULL
+    ) THEN error('Invalid interaction keys or molecule hierarchy') ELSE true END;
+
+    CREATE TEMP VIEW partitioned AS
+        SELECT 
+            s.*, 
+            h.molecule_parent_chembl_id,
+            (substr(h.molecule_parent_chembl_id, 7)::UBIGINT % ${molecule_buckets})::INTEGER AS molecule_bucket,
+            (substr(s.target_chembl_id, 7)::UBIGINT % ${target_buckets})::INTEGER AS target_bucket
+        FROM summary AS s 
+        JOIN hierarchy AS h 
+            USING (molecule_chembl_id);
+
+    SET threads = 1;
+    COPY (
+        SELECT * FROM partitioned
+        ORDER BY 
+            molecule_bucket, 
+            target_bucket, 
+            molecule_parent_chembl_id,
+            molecule_chembl_id, 
+            target_chembl_id
+    ) TO 'interactions' (
+        FORMAT PARQUET, 
+        COMPRESSION ZSTD,
+        PARTITION_BY (molecule_bucket, target_bucket)
+    );
+    COPY (
+        SELECT * EXCLUDE (molecule_bucket, target_bucket) 
+        FROM partitioned 
+            LIMIT 0
+    ) TO 'empty.parquet' (
+        FORMAT PARQUET, 
+        COMPRESSION ZSTD
     );
     EOF
+
+    mkdir -p interactions
+    if ! find interactions -name '*.parquet' -print -quit | grep -q .; then
+        mkdir -p interactions/molecule_bucket=0/target_bucket=0
+        mv empty.parquet interactions/molecule_bucket=0/target_bucket=0/
+    else
+        rm empty.parquet
+    fi
+
+    rm -r duckdb
     
     """
 

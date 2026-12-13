@@ -240,24 +240,20 @@ process OrthologInfo {
    val column
 
    output:
-   tuple val( id ), path( 'orthologs.tsv.gz' )
+   tuple val( id ), path( 'orthologs.parquet' )
 
    script:
    """
    set -euxo pipefail
 
-   # Exact (whole-header) match for the accession column
-   IFS= read -r table_header < <(zcat "${table}")
-   col=\$(
-      awk -F'\\t' -v c="${column}" '{ for ( i=1; i<=NF; i++ ) if ( \$i == c ) { print i; exit } }' \
-      <<< "\$table_header"
-   )
-   if [ -z "\$col" ]
-   then
-      echo "Column ${column} not found in ${table}" >&2
-      exit 1
-   fi
-   zcat "${table}" | tail -n+2 | cut -f"\$col" | sort -u | awk 'NF' > all_ids.txt
+   duckdb -bail <<'EOF'
+   COPY (
+       SELECT DISTINCT "${column}"
+       FROM read_parquet('${table}')
+       WHERE "${column}" IS NOT NULL AND "${column}" != ''
+       ORDER BY "${column}"
+   ) TO 'all_ids.txt' (FORMAT CSV, HEADER false, DELIMITER '\\t');
+   EOF
 
    # UniParc accessions (proteome archived off UniProtKB) need a different endpoint
    # and a taxon-specific filter; everything else is a UniProtKB accession.
@@ -410,7 +406,7 @@ process OrthologInfo {
    import pandas as pd
    import numpy as np
 
-   df = pd.read_csv("${table}", sep="\\t")
+   df = pd.read_parquet("${table}")
    (
       df
       .drop(columns=[
@@ -423,13 +419,13 @@ process OrthologInfo {
       ])
       .drop_duplicates()
       .merge(
-         pd.read_csv("targets0.tsv", sep="\\t"),
+         pd.read_csv("targets0.tsv", sep="\\t", dtype="string"),
          how="left",
          validate="one_to_one",
       )
       .drop_duplicates()
       .assign(
-         ortholog_taxon_id="${id}",
+         ortholog_taxon_id=int("${id}"),
          ortholog_name=lambda x: np.where(
                x["ortholog_name"].isna(), 
                x["ortholog_locus"], 
@@ -437,12 +433,14 @@ process OrthologInfo {
          ),
       )
       .merge(
-         pd.read_csv("ortholog_sequences.tsv", sep="\\t"),
+         pd.read_csv("ortholog_sequences.tsv", sep="\\t", dtype="string"),
          how="left",
          validate="one_to_one",
       )
       .drop_duplicates()
-      .to_csv("orthologs.tsv.gz", sep="\\t", index=False)
+      .astype({"ortholog_name": "string"})
+      .sort_values("ortholog_uniprot_id")
+      .to_parquet("orthologs.parquet", compression="zstd", index=False)
    )
    '
 

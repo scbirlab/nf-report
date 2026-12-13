@@ -46,12 +46,7 @@ process FindCoverageCutoff {
             orthology_is_best_forward_hit::BOOLEAN AS bh,
             orthology_is_restricted_rbh::BOOLEAN AS rbh,
             orthology_afdb_same_cluster::BOOLEAN AS afdb
-        FROM read_csv(
-            'ranked-*/*.tsv.gz',
-            delim = '\\t',
-            header = true,
-            all_varchar = true
-        );
+        FROM read_parquet('ranked-*/*.parquet');
 
     CREATE TABLE pairs AS
         SELECT
@@ -149,11 +144,11 @@ process AnnotateCoverage {
     path cutoff
 
     output:
-    tuple val( id ), path( "orthology.tsv.gz" )
+    tuple val( id ), path( "orthology.parquet" )
 
     script:
     """
-    set -euo pipefail
+    set -euox pipefail
 
     duckdb -bail << 'EOF'
 
@@ -170,16 +165,14 @@ process AnnotateCoverage {
                     columns = {'cutoff': 'DOUBLE'}
                 )
             ) AS orthology_pass_coverage
-        FROM read_csv(
-            '${table}',
-            delim = '\\t',
-            header = true,
-            all_varchar = true
-        ) AS h
-    ) TO 'orthology.tsv.gz' (
-        HEADER,
-        DELIMITER '\\t',
-        COMPRESSION GZIP
+        FROM read_parquet('${table}') AS h
+        ORDER BY 
+            target_protein_uniprot_id, 
+            ortholog_uniprot_id, 
+            target_taxon_id
+    ) TO 'orthology.parquet' (
+        FORMAT PARQUET,
+        COMPRESSION ZSTD
     );
 
     EOF

@@ -427,25 +427,19 @@ def test_parent_route_reduction(tmp_path, plan):
     assert row["pchembl_at_max_identity__all"] == ""
 
 
-import gzip
+import polars as pl
 
 
-def write_gzip_tsv(path, rows):
-
-    with gzip.open(
-        path,
-        "wt",
-        newline="",
-    ) as handle:
-
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=list(rows[0]),
-            delimiter="\t",
+def write_parquet(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df = pl.DataFrame(rows)
+    if "orthology_afdb_same_cluster" in df.columns:
+        df = df.with_columns(
+            pl.col("orthology_afdb_same_cluster").cast(pl.Boolean),
+            pl.col("target_protein_afdb_cluster_id").cast(pl.String),
+            pl.col("ortholog_afdb_cluster_id").cast(pl.String),
         )
-
-        writer.writeheader()
-        writer.writerows(rows)
+    df.write_parquet(path)
 
 
 def test_source_taxon_context(tmp_path):
@@ -553,18 +547,18 @@ def test_source_taxon_context(tmp_path):
 
     ]
 
-    write_gzip_tsv(
-        tmp_path / "targets.tsv.gz",
+    write_parquet(
+        tmp_path / "targets/target_bucket=0/data.parquet",
         targets,
     )
 
-    write_gzip_tsv(
-        tmp_path / "components.tsv.gz",
+    write_parquet(
+        tmp_path / "components/target_bucket=0/data.parquet",
         components,
     )
 
-    write_gzip_tsv(
-        tmp_path / "orthology.tsv.gz",
+    write_parquet(
+        tmp_path / "orthology.parquet",
         alignments,
     )
 

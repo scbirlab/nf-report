@@ -1,7 +1,6 @@
 process MoleculeInfo {
 
     tag "v${chembl_version}"
-    stageInMode 'link'
     
     input:
     path table
@@ -10,7 +9,7 @@ process MoleculeInfo {
     path chembl_db
 
     output:
-    path "molecules.tsv.gz"
+    path "molecules.parquet"
 
     script:
     """
@@ -30,13 +29,12 @@ process MoleculeInfo {
     ATTACH '${chembl_db}' AS chembl (TYPE sqlite, READ_ONLY);
     USE chembl;
     
-    CREATE TEMP TABLE molecules AS
+    CREATE TEMP VIEW molecules AS
         SELECT 
             DISTINCT "${column}" AS molecule_chembl_id
-        FROM read_csv(
-            '${table}',
-            delim = '\\t',
-            header = true
+        FROM read_parquet(
+            '${table}/**/*.parquet', 
+            hive_partitioning=true
         )
         WHERE "${column}" IS NOT NULL;
 
@@ -62,7 +60,7 @@ process MoleculeInfo {
             md.max_phase                  AS molecule_max_phase
 
         FROM molecule_dictionary AS md
-        INNER JOIN temp.main.molecules AS molecules
+        INNER JOIN molecules
             ON molecules.molecule_chembl_id = md.chembl_id
         LEFT JOIN compound_structures AS cs
             ON md.molregno = cs.molregno
@@ -72,10 +70,12 @@ process MoleculeInfo {
             ON md_parent.molregno = mh.parent_molregno
         LEFT JOIN compound_structures AS cs_parent
             ON cs_parent.molregno = mh.parent_molregno
-    ) TO 'molecules.tsv.gz' (
-        HEADER, 
-        DELIMITER '\\t',
-        COMPRESSION GZIP
+        ORDER BY
+            molecule_parent_chembl_id,
+            md.chembl_id
+    ) TO 'molecules.parquet' (
+        FORMAT PARQUET,
+        COMPRESSION ZSTD
     );
     EOF
     

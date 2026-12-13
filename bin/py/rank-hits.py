@@ -463,15 +463,38 @@ if __name__ == "__main__":
     PROTEINS = sys.argv[3]
     MAX_HITS = int(sys.argv[4])
 
-    hits = pl.scan_csv(HITS, separator="\t").collect().to_pandas()
+    hit_types = {
+        **dict.fromkeys([
+            "target_protein_uniprot_id", "ortholog_uniprot_id",
+            "target_protein_accession", "ortholog_accession",
+        ], pl.String),
+        **dict.fromkeys([
+            "target_protein_length", "ortholog_length",
+            "orthology_alignment_length", "orthology_gap_openings",
+            "orthology_mismatches", "orthology_raw_score",
+            "orthology_aln_target_start", "orthology_aln_target_end",
+            "orthology_aln_ortholog_start", "orthology_aln_ortholog_end",
+        ], pl.Int64),
+        **dict.fromkeys([
+            "orthology_identity", "orthology_e_value", "orthology_bit_score",
+            "orthology_target_coverage", "orthology_ortholog_coverage",
+        ], pl.Float64),
+    }
+    hits = pl.scan_csv(
+        HITS, 
+        separator="\t", 
+        schema_overrides=hit_types,
+    ).collect().to_pandas()
     print_err(f"[INFO] {hits.shape=}")
-    targets = pl.scan_csv(
-        TARGETS,
-        separator="\t",
+
+    targets = pl.scan_parquet(
+        f"{TARGETS}/**/*.parquet", 
+        hive_partitioning=True,
     ).select(["target_taxon_id", "target_chembl_id"]).unique()
-    protein_table = pl.scan_csv(
-        PROTEINS,
-        separator="\t",
+
+    protein_table = pl.scan_parquet(
+        f"{PROTEINS}/**/*.parquet", 
+        hive_partitioning=True,
     )
 
     protein_columns = protein_table.collect_schema().names()
@@ -594,7 +617,18 @@ if __name__ == "__main__":
             .value_counts(dropna=False)
         )
     )
-    ranked.to_csv("orthology.tsv.gz", sep="\t", index=False)
+    for column in [
+        "target_protein_uniprot_id", "ortholog_uniprot_id",
+        "target_protein_accession", "ortholog_accession",
+        "target_protein_search_id",
+    ]:
+        if column in ranked:
+            ranked[column] = ranked[column].astype("string")
+    ranked.to_parquet(
+        "ranked.parquet", 
+        compression="zstd", 
+        index=False,
+    )
 
     print_err(f"[INFO] {ranked.shape=}")
     print_err(f"[INFO] {ranked['orthology_is_best_forward_hit'].sum()=} {ranked['orthology_is_restricted_rbh'].sum()=}")

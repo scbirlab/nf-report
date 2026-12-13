@@ -4,36 +4,13 @@
 CREATE TEMP VIEW targets AS
 
 SELECT *
-FROM read_csv(
-    'targets.tsv.gz',
-    delim = '\t',
-    header = true,
-    nullstr = ['', 'NA'],
-    types = {
-        'target_chembl_id': 'VARCHAR',
-        'target_taxon_id': 'BIGINT',
-        'target_is_mechanism': 'BOOLEAN'
-    }
-);
+FROM read_parquet('targets/**/*.parquet', hive_partitioning = true);
 
 
 CREATE TEMP VIEW components AS
 
 SELECT *
-FROM read_csv(
-    'components.tsv.gz',
-    delim = '\t',
-    header = true,
-    nullstr = ['', 'NA'],
-    types = {
-        'target_chembl_id': 'VARCHAR',
-        'target_protein_component_id': 'BIGINT',
-        'target_protein_uniprot_id': 'VARCHAR',
-        'target_protein_search_id': 'VARCHAR',
-        'target_protein_taxon_id': 'BIGINT',
-        'target_protein_is_homologue': 'INTEGER'
-    }
-);
+FROM read_parquet('components/**/*.parquet', hive_partitioning = true);
 
 
 -- Enforce the expected grains before joining.
@@ -90,41 +67,7 @@ SELECT
     getvariable('taxon_id')::BIGINT
         AS ortholog_taxon_id
 
-FROM read_csv(
-    'orthology.tsv.gz',
-    delim = '\t',
-    header = true,
-    nullstr = ['', 'NA'],
-    types = {
-        'target_protein_uniprot_id': 'VARCHAR',
-        'target_protein_search_id': 'VARCHAR',
-        'ortholog_uniprot_id': 'VARCHAR',
-        'target_taxon_id': 'BIGINT',
-
-        'orthology_identity': 'DOUBLE',
-        'orthology_bit_score': 'DOUBLE',
-        'orthology_raw_score': 'BIGINT',
-        'orthology_e_value': 'DOUBLE',
-
-        'orthology_target_coverage': 'DOUBLE',
-        'orthology_ortholog_coverage': 'DOUBLE',
-        'orthology_geometric_coverage': 'DOUBLE',
-        'orthology_min_coverage': 'DOUBLE',
-        'orthology_length_ratio': 'DOUBLE',
-        'orthology_coverage_adjusted_identity': 'DOUBLE',
-
-        'orthology_reverse_rank': 'BIGINT',
-        'orthology_reverse_relative_bit_score': 'DOUBLE',
-        'orthology_reverse_rank_uncertain': 'BOOLEAN',
-        'orthology_forward_hit_limit_reached': 'BOOLEAN',
-
-        'orthology_is_best_forward_hit': 'BOOLEAN',
-        'orthology_is_pseudo_rbh': 'BOOLEAN',
-        'orthology_is_restricted_rbh': 'BOOLEAN',
-        'orthology_pass_coverage': 'BOOLEAN',
-        'orthology_afdb_same_cluster': 'BOOLEAN'
-    }
-);
+FROM read_parquet('orthology.parquet');
 
 
 SELECT CASE
@@ -250,13 +193,15 @@ SELECT
     o.*,
 
     t.* EXCLUDE (
-        target_taxon_id
+        target_taxon_id,
+        target_bucket
     ),
 
     c.* EXCLUDE (
         target_chembl_id,
         target_protein_uniprot_id,
-        target_protein_search_id
+        target_protein_search_id,
+        target_bucket
     )
 
 FROM targets AS t

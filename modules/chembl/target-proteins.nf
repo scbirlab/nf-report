@@ -18,7 +18,10 @@ process BatchProteinAccessions {
     import polars as pl
 
     accessions = (
-        pl.scan_parquet("${proteins}")
+        pl.scan_parquet(
+            "${proteins}/**/*.parquet", 
+            hive_partitioning=True,
+        )
         .select("target_protein_uniprot_id")
         .drop_nulls()
         .unique()
@@ -64,7 +67,6 @@ process ResolveProteinAccessions {
 process ProteinAccessionTable {
 
     tag "v${chembl_version}"
-    stageInMode 'link'
     label 'some_mem'
 
     publishDir(

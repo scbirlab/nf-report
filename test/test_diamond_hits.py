@@ -7,7 +7,6 @@ schema, the coordinate-based coverage and the ranks. Skipped if `diamond`, `next
 Run with: pytest test/test_diamond_hits.py
 """
 
-import gzip
 import importlib.util
 import os
 import random
@@ -117,21 +116,20 @@ def results(tmp_path_factory):
     ]
     write_fasta(work / "proteome.fasta", proteome)
     write_fasta(work / "targets.fasta", targets)
-    with gzip.open(work / "chembl_targets.tsv.gz", "wt") as ft, \
-        gzip.open(work / "chembl_proteins.tsv.gz", "wt") as fp:
-
-        ft.write("target_taxon_id\ttarget_chembl_id\n")
-        fp.write("target_chembl_id\ttarget_protein_uniprot_id\n")
-
-        for acc, taxon in [
-            ("T1", 9606),
-            ("T2", 9606),
-            ("T3", 9606),
-            ("T4", 9606),
-            ("T5", 10090),
-        ]:
-            ft.write(f"{taxon}\tCHEMBL_{acc}\n")
-            fp.write(f"CHEMBL_{acc}\t{acc}\n")
+    records = [
+        ("T1", 9606), ("T2", 9606), ("T3", 9606),
+        ("T4", 9606), ("T5", 10090),
+    ]
+    (work / "targets").mkdir()
+    (work / "components").mkdir()
+    pd.DataFrame([
+        {"target_taxon_id": taxon, "target_chembl_id": f"CHEMBL_{acc}"}
+        for acc, taxon in records
+    ]).to_parquet(work / "targets/data.parquet", index=False)
+    pd.DataFrame([
+        {"target_chembl_id": f"CHEMBL_{acc}", "target_protein_uniprot_id": acc}
+        for acc, _ in records
+    ]).to_parquet(work / "components/data.parquet", index=False)
 
     # modules run ${projectDir}/bin/py/*.py, and projectDir is the folder of the main script
     (work / "bin").symlink_to(ROOT / "bin")
@@ -149,8 +147,8 @@ workflow {{
     )
     RankHits(
         Diamond.out.data
-            .combine(Channel.fromPath("{work}/chembl_targets.tsv.gz"))
-            .combine(Channel.fromPath("{work}/chembl_proteins.tsv.gz")),
+            .combine(Channel.fromPath("{work}/targets", type: 'dir'))
+            .combine(Channel.fromPath("{work}/components", type: 'dir')),
         Channel.value( file(
             "{ROOT}/bin/py/rank-hits.py", 
             checkIfExists: true,
@@ -204,10 +202,9 @@ workflow {{
             out / "diamond" / "hits" / "1.hits.tsv.gz",
             sep="\t",
         ),
-        pd.read_csv(
+        pd.read_parquet(
             out / "tables" / "orthology"
-            / "ortholog_taxon_id=1" / "orthology.tsv.gz",
-            sep="\t",
+            / "ortholog_taxon_id=1" / "ranked.parquet",
         ),
     )
 

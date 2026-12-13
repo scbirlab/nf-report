@@ -64,10 +64,12 @@ workflow TargetInfo {
    FetchChemblTargets(
       chembl_version,
       chembl_db,
+      Channel.value( params.target_buckets ),
    )
    FetchChemblProteins(
       chembl_version,
       chembl_db,
+      Channel.value( params.target_buckets ),
    )
 
    ProteinAccessions(
