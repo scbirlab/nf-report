@@ -20,7 +20,7 @@ process UniChemReferences {
 
     mkdir duckdb
     duckdb -bail :memory: << 'EOF'
-    SET home_directory='duckdb';
+    SET temp_directory='duckdb';
 
     SET threads = ${task.cpus};
 
@@ -102,7 +102,7 @@ process UniChemReferences {
     EOF
 
     rm -r duckdb
-    
+
     """
 
 }
@@ -131,7 +131,7 @@ process VendorCounts {
 
     mkdir duckdb
     duckdb -bail :memory: << 'EOF'
-    SET home_directory='duckdb';
+    SET temp_directory='duckdb';
 
     SET threads = ${task.cpus};
 

@@ -16,7 +16,7 @@ process ChemblAssayCmpds {
     val min_pchembl
 
     output:
-    path "assays.tsv.gz"
+    path "assays.parquet"
 
     script:
     """
@@ -65,13 +65,14 @@ process ChemblAssayCmpds {
             a.assay_type IN ('F', 'B')
             AND act.pchembl_value >= ${min_pchembl}
             AND COALESCE(act.potential_duplicate, 0) = 0
+        ORDER BY
+            molecule_chembl_id,
+            target_chembl_id
     ) TO 'assays.parquet' (
         FORMAT PARQUET, 
         COMPRESSION ZSTD
     );
     EOF
-
-    gzip --best assays.tsv
     
     """
 
@@ -94,7 +95,7 @@ process ChemblMechanisms {
     path chembl_db
 
     output:
-    path "mechanisms.tsv.gz"
+    path "mechanisms.parquet"
 
     script:
     """
@@ -130,13 +131,14 @@ process ChemblMechanisms {
         WHERE
             mech.direct_interaction = 1
             AND mech.molecular_mechanism = 1
-    ) TO 'mechanisms.parqet' (
+        ORDER BY
+            molecule_chembl_id,
+            target_chembl_id
+    ) TO 'mechanisms.parquet' (
         FORMAT PARQUET, 
         COMPRESSION ZSTD
     );
     EOF
-
-    gzip --best mechanisms.tsv
 
     rm -r duckdb
     
@@ -228,7 +230,7 @@ process SummarizeInteractions {
                     AND interaction_assay_target_confidence_score >= 6
             ) AS interaction_pchembl_confident_functional_max
 
-        FROM read_parqet(
+        FROM read_parquet(
             '${assays}'
         )
         GROUP BY
